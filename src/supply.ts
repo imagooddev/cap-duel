@@ -6,10 +6,12 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Questions } from "./battle.ts";
 import type { CoinGecko } from "./coingecko.ts";
-import { type Coin, type History, type Question, loadAddresses, loadCoins, loadHistory, pair, questionNow, questionOnDay } from "./questions.ts";
+import { type Coin, type History, type Question, loadAddresses, loadCoins, loadHistory, loadHolders, pair, questionNow, questionOnChain, questionOnDay, solanaOnly } from "./questions.ts";
 
 const COINS_TTL_MS = 10 * 60_000;
 const DAY_MS = 86_400_000;
+/** Holder figures move slowly; one read serves a coin for this long. */
+const HOLDERS_TTL_MS = 6 * 3_600_000;
 const today = () => Math.floor(Date.now() / DAY_MS);
 
 type Stored = { day: number; marketCaps: Array<[number, number]>; volumes: Array<[number, number]> };
@@ -20,7 +22,8 @@ export class Supply implements Questions {
   private rand: () => number;
   private coins: Coin[] = [];
   private coinsAt = 0;
-  private addresses = new Map<string, string>();
+  private addresses = new Map<string, { address: string; chains: number }>();
+  private holders = new Map<string, { at: number; value: { holders: number; top10: number } | null }>();
   private addressesDay = -1;
   private histories = new Map<string, { day: number; history: History }>();
 
@@ -48,7 +51,7 @@ export class Supply implements Questions {
             // Without the addresses a question still stands; it only loses its hint.
           }
         }
-        this.coins = coins.map((c) => ({ ...c, address: this.addresses.get(c.id) }));
+        this.coins = coins.map((c) => ({ ...c, address: this.addresses.get(c.id)?.address, chains: this.addresses.get(c.id)?.chains }));
         this.coinsAt = Date.now();
       } catch (e) {
         // A list ten minutes old still makes fair questions; with none at all there is nothing to ask.
@@ -80,12 +83,40 @@ export class Supply implements Questions {
     return history;
   }
 
-  /** Market cap only: half the questions are about now, half about a past day both coins were live on. */
+  /** A coin with its holder figures on it, read at most once every six hours. Unchanged when they cannot be read. */
+  private async withHolders(c: Coin): Promise<Coin> {
+    if (!c.address) return c;
+    let held = this.holders.get(c.address);
+    if (!held || Date.now() - held.at > HOLDERS_TTL_MS) {
+      try {
+        held = { at: Date.now(), value: await loadHolders(this.cg, c.address) };
+        this.holders.set(c.address, held);
+      } catch {
+        // An old figure is better than none; with neither, the question is not asked.
+      }
+    }
+    return held?.value ? { ...c, ...held.value } : c;
+  }
+
+  /**
+   * Half the questions are market cap, now or on a past day both coins were
+   * live on. The other half are Solana on-chain: three in five on holders,
+   * two in five on the share the ten largest hold, between coins that live
+   * on Solana alone.
+   */
   async next(): Promise<Question> {
     const coins = await this.list();
+    const native = coins.filter(solanaOnly);
     for (let tries = 0; tries < 30; tries++) {
-      const [a, b] = pair(coins, this.rand);
-      const q = this.rand() < 0.5 ? questionNow(a, b, "market_cap") : questionOnDay(a, await this.history(a.id), b, await this.history(b.id), "market_cap", this.rand);
+      const kind = this.rand();
+      let q: Question | null;
+      if (kind >= 0.5 && native.length >= 2) {
+        const [a, b] = pair(native, this.rand);
+        q = questionOnChain(await this.withHolders(a), await this.withHolders(b), kind < 0.8 ? "holders" : "top10");
+      } else {
+        const [a, b] = pair(coins, this.rand);
+        q = this.rand() < 0.5 ? questionNow(a, b, "market_cap") : questionOnDay(a, await this.history(a.id), b, await this.history(b.id), "market_cap", this.rand);
+      }
       if (q) return q;
     }
     throw new Error("No fair question found in 30 tries.");

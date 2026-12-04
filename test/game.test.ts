@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isOver, newGame, playRound, streak } from "../src/game.ts";
-import { type Coin, type History, MIN_RATIO, pair, questionNow, questionOnDay } from "../src/questions.ts";
+import { CoinGecko } from "../src/coingecko.ts";
+import { type Coin, type History, MIN_RATIO, loadAddresses, loadHolders, pair, questionNow, questionOnChain, questionOnDay } from "../src/questions.ts";
+import { Supply } from "../src/supply.ts";
+import { ask, reveal } from "../src/words.ts";
 
 test("a wrong answer or no answer is out, the last one in wins", () => {
   let g = newGame(["ann", "bo", "cy"]);
@@ -70,4 +73,60 @@ test("a pair is two different coins", () => {
     const [a, b] = pair(coins, () => r);
     assert.notEqual(a.id, b.id);
   }
+});
+
+const sol = (id: string, holders: number, top10: number, chains = 1): Coin => ({ ...coin(id, 2_000_000, 1), address: `${id}Address11111111111111111111111111111111`, chains, holders, top10 });
+
+test("holder questions are asked in their own words, between coins that live on Solana alone", () => {
+  const q = questionOnChain(sol("x", 120_000, 22.44), sol("y", 9_000, 61.07), "holders");
+  assert.equal(q?.answer, "a");
+  assert.match(ask(q as NonNullable<typeof q>), /^Which has more holders on Solana right now\?/);
+  assert.match(reveal(q as NonNullable<typeof q>), /Holders on Solana right now:\nA: X \(x\) xAdd\*\*\*\*1111 120,000\nB: Y \(y\) yAdd\*\*\*\*1111 9,000\nAnswer: X/);
+  const t = questionOnChain(sol("x", 120_000, 22.44), sol("y", 9_000, 61.07), "top10");
+  assert.equal(t?.answer, "b");
+  assert.match(ask(t as NonNullable<typeof t>), /^In which coin do the 10 biggest holders own more of the supply\?/);
+  assert.match(reveal(t as NonNullable<typeof t>), /xAdd\*\*\*\*1111 22\.4%\n.*61\.1%\nAnswer: Y/);
+  // A coin also on another chain may be a wrapped copy with a handful of holders.
+  assert.equal(questionOnChain(sol("x", 120_000, 22), sol("y", 3, 99, 2), "holders"), null);
+  assert.equal(questionOnChain(sol("x", 120_000, 22), { ...sol("y", 0, 0), holders: undefined }, "holders"), null);
+});
+
+function fakeGecko(infoCalls: string[]) {
+  const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  const markets = ["aaa", "bbb", "ccc"].map((id, i) => ({ id, symbol: id, name: id, image: null, market_cap: (i + 2) * 1e6, total_volume: 5 }));
+  const list = [
+    { id: "aaa", platforms: { solana: "AaaMint" } },
+    { id: "bbb", platforms: { solana: "BbbMint" } },
+    { id: "ccc", platforms: { solana: "CccMint", ethereum: "0xccc" } },
+  ];
+  const holders: Record<string, [number, string]> = { AaaMint: [50_000, "30.5"], BbbMint: [4_000, "71.25"], CccMint: [1, "100"] };
+  return new CoinGecko({
+    key: "test",
+    perMinute: 60_000,
+    fetch: (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/coins/markets")) return answer(markets);
+      if (url.includes("/coins/list")) return answer(list);
+      const mint = /tokens\/(\w+)\/info/.exec(url)?.[1] as string;
+      infoCalls.push(mint);
+      return answer({ data: { attributes: { holders: { count: holders[mint][0], distribution_percentage: { top_10: holders[mint][1] } } } } });
+    }) as typeof fetch,
+  });
+}
+
+test("the supply reads chains and holders, keeps a wrapped coin out of holder questions, and reads each coin once", async () => {
+  const infoCalls: string[] = [];
+  const cg = fakeGecko(infoCalls);
+  assert.deepEqual((await loadAddresses(cg)).get("ccc"), { address: "CccMint", chains: 2 });
+  assert.deepEqual(await loadHolders(cg, "BbbMint"), { holders: 4_000, top10: 71.25 });
+  infoCalls.length = 0;
+  // 0.6 picks a holders question every time, and the same pair.
+  const supply = new Supply(cg, { dir: `${process.env.TMPDIR ?? "/tmp"}/capduel-test-history`, rand: () => 0.6 });
+  assert.equal(await supply.warm(), 3);
+  const q = await supply.next();
+  assert.equal(q.metric, "holders");
+  assert.deepEqual([q.a.id, q.b.id].sort(), ["aaa", "bbb"]);
+  assert.equal(q[q.answer].id, "aaa");
+  await supply.next();
+  assert.deepEqual(infoCalls.sort(), ["AaaMint", "BbbMint"]);
 });

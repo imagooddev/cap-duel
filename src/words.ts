@@ -17,6 +17,9 @@ export function usd(v: number): string {
 }
 
 const what = (q: Question) => (q.metric === "market_cap" ? "market cap" : "24h volume");
+const whole = (v: number) => Math.round(v).toLocaleString("en-US");
+/** A value as the answer shows it: dollars, a count of wallets, or a share. */
+const shown = (q: Question, v: number) => (q.metric === "holders" ? whole(v) : q.metric === "top10" ? `${Number(v.toFixed(1))}%` : usd(v));
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /** "2026-10-10" as "October 10, 2026". */
 export function longDate(iso: string): string {
@@ -29,14 +32,23 @@ export const peek = (address: string) => (address.length > 8 ? `${address.slice(
 const when = (q: Question) => (q.date ? `on ${longDate(q.date)}` : "right now");
 const label = (c: { symbol: string; name: string; address?: string }) => `${c.symbol} (${c.name})${c.address ? ` ${peek(c.address)}` : ""}`;
 
-export const ask = (q: Question) => `Which ${q.date ? "had" : "has"} the higher ${what(q)} ${when(q)}?\n\nA: ${label(q.a)}\nB: ${label(q.b)}`;
+const asked = (q: Question) =>
+  q.metric === "holders"
+    ? "Which has more holders on Solana right now?"
+    : q.metric === "top10"
+      ? "In which coin do the 10 biggest holders own more of the supply?"
+      : `Which ${q.date ? "had" : "has"} the higher ${what(q)} ${when(q)}?`;
+const told = (q: Question) =>
+  q.metric === "holders" ? "Holders on Solana right now:" : q.metric === "top10" ? "Share of the supply the 10 biggest holders own, on Solana:" : `${what(q)[0].toUpperCase()}${what(q).slice(1)} ${when(q)}:`;
+
+export const ask = (q: Question) => `${asked(q)}\n\nA: ${label(q.a)}\nB: ${label(q.b)}`;
 
 export function reveal(q: Question): string {
   const win = q[q.answer];
   return [
-    `${what(q)[0].toUpperCase()}${what(q).slice(1)} ${when(q)}:`,
-    `A: ${label(q.a)} ${usd(q.values.a)}`,
-    `B: ${label(q.b)} ${usd(q.values.b)}`,
+    told(q),
+    `A: ${label(q.a)} ${shown(q, q.values.a)}`,
+    `B: ${label(q.b)} ${shown(q, q.values.b)}`,
     `Answer: ${win.symbol}`,
     ATTRIBUTION,
   ].join("\n");
@@ -49,5 +61,6 @@ export const HELP = [
   "/solo plays alone: how many can you get in a row? Every question is on the clock.",
   "/stop ends the battle you started.",
   "",
-  "Every question and answer is read from the CoinGecko API.",
+  "Questions are about market cap, holders on Solana, and how much the 10 biggest holders own.",
+  "Every question and answer is read from the CoinGecko API; the holder figures are Solana on-chain data.",
 ].join("\n");

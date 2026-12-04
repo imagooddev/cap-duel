@@ -5,9 +5,18 @@
 import { CoinGecko, sourceOf } from "./coingecko.ts";
 import type { Pick } from "./game.ts";
 
-export type Metric = "market_cap" | "volume";
+export type Metric = "market_cap" | "volume" | OnChainMetric;
+/** Read from Solana on-chain data: how many wallets hold the coin, and the share its ten largest holders own. */
+export type OnChainMetric = "holders" | "top10";
 
-export type Coin = { id: string; symbol: string; name: string; image: string | null; marketCap: number; volume: number; /** Its Solana contract address, when CoinGecko lists one. */ address?: string };
+export type Coin = { id: string; symbol: string; name: string; image: string | null; marketCap: number; volume: number; /** Its Solana contract address, when CoinGecko lists one. */ address?: string;
+  /** How many chains CoinGecko lists it on. On more than one, its Solana figures may be a small wrapped copy's. */
+  chains?: number;
+  /** Wallets holding it on Solana. */
+  holders?: number;
+  /** Percent of the supply its ten largest holders own on Solana. */
+  top10?: number;
+};
 
 /** Daily history of one coin: unix day start (ms) to value. */
 export type History = { marketCaps: Map<number, number>; volumes: Map<number, number> };
@@ -42,12 +51,37 @@ export async function loadCoins(cg: CoinGecko): Promise<Coin[]> {
     .map((r) => ({ id: r.id, symbol: String(r.symbol).toUpperCase(), name: r.name, image: r.image ?? null, marketCap: r.market_cap, volume: r.total_volume }));
 }
 
-/** Every coin's Solana contract address by CoinGecko id. One large call, so the caller keeps it for a day. */
-export async function loadAddresses(cg: CoinGecko): Promise<Map<string, string>> {
+/** Every coin's Solana contract address by CoinGecko id, and how many chains it is on. One large call, so the caller keeps it for a day. */
+export async function loadAddresses(cg: CoinGecko): Promise<Map<string, { address: string; chains: number }>> {
   const rows = await cg.get<Array<{ id: string; platforms?: Record<string, string | null> }>>("/coins/list", { include_platform: true });
-  const out = new Map<string, string>();
-  for (const r of rows) if (r.platforms?.solana) out.set(r.id, r.platforms.solana);
+  const out = new Map<string, { address: string; chains: number }>();
+  for (const r of rows) if (r.platforms?.solana) out.set(r.id, { address: r.platforms.solana, chains: Object.values(r.platforms).filter(Boolean).length });
   return out;
+}
+
+const infoPath = (address: string) => `/onchain/networks/solana/tokens/${address}/info`;
+
+/** A coin's holders on Solana, from CoinGecko's on-chain data. Null when it gives no count. */
+export async function loadHolders(cg: CoinGecko, address: string): Promise<{ holders: number; top10: number } | null> {
+  const r = await cg.get<{ data?: { attributes?: { holders?: { count?: number; distribution_percentage?: { top_10?: string | number } } } } }>(infoPath(address));
+  const h = r.data?.attributes?.holders;
+  const holders = Number(h?.count);
+  const top10 = Number(h?.distribution_percentage?.top_10);
+  return holders > 0 && top10 > 0 ? { holders, top10 } : null;
+}
+
+/** Whether a coin's Solana holder figures describe the whole coin: it has an address and lives on Solana alone. */
+export const solanaOnly = (c: Coin) => Boolean(c.address) && c.chains === 1;
+
+/**
+ * Which of two coins has more holders, or the more concentrated ones, on
+ * Solana. Null when either coin is also on another chain: a wrapped copy
+ * with a handful of holders would make the question unfair.
+ */
+export function questionOnChain(a: Coin, b: Coin, metric: OnChainMetric): Question | null {
+  if (!solanaOnly(a) || !solanaOnly(b)) return null;
+  const v = (c: Coin) => (metric === "holders" ? c.holders : c.top10) ?? 0;
+  return build(a, b, metric, null, v(a), v(b), [sourceOf(infoPath(a.address as string)), sourceOf(infoPath(b.address as string))]);
 }
 
 const chartPath = (id: string) => `/coins/${id}/market_chart`;
@@ -71,7 +105,7 @@ function build(a: Coin, b: Coin, metric: Metric, date: string | null, va: number
 }
 
 /** Which of two coins is bigger right now, from the list already loaded. */
-export function questionNow(a: Coin, b: Coin, metric: Metric): Question | null {
+export function questionNow(a: Coin, b: Coin, metric: "market_cap" | "volume"): Question | null {
   const v = (c: Coin) => (metric === "market_cap" ? c.marketCap : c.volume);
   return build(a, b, metric, null, v(a), v(b), [sourceOf(MARKETS, marketsParams)]);
 }
@@ -80,7 +114,7 @@ export function questionNow(a: Coin, b: Coin, metric: Metric): Question | null {
  * Which of two coins was bigger on a past day when both were live. `rand`
  * picks the day among those both histories cover; null when they share none.
  */
-export function questionOnDay(a: Coin, ha: History, b: Coin, hb: History, metric: Metric, rand: () => number = Math.random): Question | null {
+export function questionOnDay(a: Coin, ha: History, b: Coin, hb: History, metric: "market_cap" | "volume", rand: () => number = Math.random): Question | null {
   const [ma, mb] = metric === "market_cap" ? [ha.marketCaps, hb.marketCaps] : [ha.volumes, hb.volumes];
   const shared = [...ma.keys()].filter((d) => mb.has(d));
   if (!shared.length) return null;
