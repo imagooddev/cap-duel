@@ -45,7 +45,7 @@ export function reveal(q: Question): string {
 export const HELP = [
   "Higher or lower, with Solana coins.",
   "",
-  "/battle starts a battle in this chat. Everyone who joins gets the same question; a wrong answer or no answer puts you out, and the last one in wins.",
+  "/battle starts a battle in this chat. Answer the first question to get in. After that everyone still in gets the same question; a wrong answer or no answer puts you out, and the last one in wins.",
   "/solo plays alone: how many can you get in a row? Every question is on the clock.",
   "/stop ends the battle you started.",
   "",

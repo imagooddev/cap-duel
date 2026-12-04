@@ -61,25 +61,24 @@ function setup(answers: Array<"a" | "b">) {
   return { sent, acks, say, press, tick, last, timers };
 }
 
-test("a battle runs from lobby to a winner", async () => {
+test("a battle runs from its first question to a winner", async () => {
   const t = setup(["a", "b"]);
   await t.say(1, "/battle");
-  await t.press(2, "j");
-  await t.press(3, "j");
-  assert.match(t.sent[0].text, /In: u1, u2, u3/);
-  await t.press(2, "go");
-  assert.equal(t.acks.at(-1), "Only u1 can start it.");
-  await t.press(1, "go");
-  assert.match(t.last().text, /Round 1\./);
+  assert.match(t.last().text, /Battle\. Answer inside 20 seconds to get in/);
   assert.deepEqual(t.last().buttons?.[0].map((b) => b.data), ["p:1:a", "p:1:b"]);
 
   await t.press(1, "p:1:a");
+  assert.equal(t.acks.at(-1), "You are in. Locked: AAA");
   await t.press(1, "p:1:b");
   assert.match(t.acks.at(-1) as string, /Locked: AAA\. First answer counts\./);
   await t.press(2, "p:1:a");
   await t.press(3, "p:1:b");
+  // The first question never closes early: nobody knows who else is coming.
+  assert.match(t.last().text, /Answer inside 20 seconds/);
+  await t.tick();
   assert.match(t.last().text, /Answer: AAA/);
-  assert.match(t.last().text, /Out: u3/);
+  assert.match(t.last().text, /In the battle: u1, u2, u3/);
+  assert.match(t.last().text, /u3 bought the top\./);
   assert.match(t.last().text, /Data provided by CoinGecko/);
 
   await t.tick();
@@ -92,29 +91,32 @@ test("a battle runs from lobby to a winner", async () => {
   assert.equal(t.acks.at(-1), "That round is over.");
   await t.press(1, "p:2:b");
   await t.press(2, "p:2:a");
+  assert.match(t.last().text, /u2 was dumped on\./);
   assert.match(t.last().text, /u1 wins\./);
   assert.match(t.last().text, /u1: 2\nu2: 1\nu3: 0/);
 });
 
 test("the clock closes a round and a player who did not answer is out", async () => {
-  const t = setup(["a"]);
+  const t = setup(["a", "a"]);
   await t.say(1, "/battle");
-  await t.press(2, "j");
-  await t.press(1, "go");
   await t.press(1, "p:1:a");
+  await t.press(2, "p:1:a");
   await t.tick();
-  assert.match(t.last().text, /No answer: u2/);
+  assert.match(t.last().text, /Everyone got it\./);
+  await t.tick();
+  await t.press(1, "p:2:a");
+  await t.tick();
+  assert.match(t.last().text, /u2 fell asleep on the buy button\./);
   assert.match(t.last().text, /u1 wins\./);
 });
 
 test("when everyone is wrong nobody goes out, and the rounds run out to a shared win", async () => {
   const t = setup(["a", "a", "a"]);
   await t.say(1, "/battle");
-  await t.press(2, "j");
-  await t.press(1, "go");
   for (const n of [1, 2, 3]) {
     await t.press(1, `p:${n}:b`);
     await t.press(2, `p:${n}:b`);
+    if (n === 1) await t.tick();
     if (n < 3) {
       assert.match(t.last().text, /Nobody got it, so nobody is out\./);
       await t.tick();
@@ -123,24 +125,36 @@ test("when everyone is wrong nobody goes out, and the rounds run out to a shared
   assert.match(t.last().text, /Shared win: u1, u2\./);
 });
 
-test("a lobby nobody joins closes on its own, and a second /battle is refused while one is open", async () => {
-  const t = setup([]);
+test("a first question fewer than two answer is no battle, and a second /battle is refused while one is open", async () => {
+  const t = setup(["a", "a"]);
   await t.say(1, "/battle@some_bot");
   await t.say(2, "/battle");
   assert.equal(t.last().text, "A battle is already open in this chat.");
-  await t.press(1, "go");
-  assert.equal(t.acks.at(-1), "It needs at least two players.");
   await t.tick();
-  assert.equal(t.sent[0].text, "Battle closed: nobody else joined.");
+  assert.match(t.sent[0].text, /Nobody answered, so there is no battle\./);
   await t.say(2, "/battle");
-  assert.match(t.last().text, /In: u2/);
+  await t.press(2, "p:1:a");
+  await t.tick();
+  assert.match(t.last().text, /Only u2 answered, so there is no battle\. \/battle to try again\./);
+  assert.equal(t.timers.some((x) => x.live), false);
+});
+
+test("a big round names its first casualties and lists the rest", async () => {
+  const t = setup(["a"]);
+  await t.say(1, "/battle");
+  await t.press(1, "p:1:a");
+  await t.press(2, "p:1:a");
+  for (let u = 3; u <= 10; u++) await t.press(u, "p:1:b");
+  await t.tick();
+  assert.match(t.last().text, /u3 bought the top\.\nu4 got front-run\./);
+  assert.match(t.last().text, /Also out: u9, u10/);
 });
 
 test("only the starter stops a battle, and a stopped battle asks nothing more", async () => {
   const t = setup(["a", "a"]);
   await t.say(1, "/battle");
-  await t.press(2, "j");
-  await t.press(1, "go");
+  await t.press(1, "p:1:a");
+  await t.press(2, "p:1:a");
   await t.say(2, "/stop");
   assert.equal(t.last().text, "Only u1 can stop this battle.");
   await t.say(1, "/stop");

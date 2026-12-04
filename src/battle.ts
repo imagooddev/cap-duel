@@ -26,8 +26,8 @@ export const realClock: Clock = {
 };
 
 export type Options = {
-  /** How long a lobby stays open before it starts or closes on its own. */
-  lobbyMs: number;
+  /** How long the first question stays open. Answering it is how a player gets in, so it runs longer than a round. */
+  doorMs: number;
   /** How long players have to answer a round. */
   answerMs: number;
   /** Pause between a reveal and the next question. */
@@ -35,13 +35,15 @@ export type Options = {
   maxRounds: number;
 };
 
-export const DEFAULTS: Options = { lobbyMs: 90_000, answerMs: 10_000, gapMs: 4_000, maxRounds: 25 };
+export const DEFAULTS: Options = { doorMs: 20_000, answerMs: 10_000, gapMs: 4_000, maxRounds: 25 };
 
-type Lobby = { phase: "lobby"; starter: string; players: string[]; messageId: number; cancel: () => void };
+/** /battle was sent and its first question is being read. */
+type Opening = { phase: "opening"; starter: string; cancel: () => void };
 type Round = {
   phase: "round";
   starter: string;
-  game: Game;
+  /** Null on the first question: whoever answers it is in, and the game is made when it closes. */
+  game: Game | null;
   question: Question;
   messageId: number;
   /** Counts every question asked, replays included, so an old button cannot answer a new one. */
@@ -50,7 +52,36 @@ type Round = {
   cancel: () => void;
 };
 type Between = { phase: "between"; starter: string; game: Game; asked: number; cancel: () => void };
-type Battle = Lobby | Round | Between;
+type Battle = Opening | Round | Between;
+
+/** For a player the clock put out. Picked in turn, so a round never repeats one. */
+const GONE = [
+  "NAME stared at the chart too long.",
+  "NAME was still typing the ticker into a search bar.",
+  "NAME fell asleep on the buy button.",
+  "NAME went to check the price and never came back.",
+  "NAME froze. The clock did not.",
+  "NAME is still doing their own research.",
+  "NAME blinked.",
+  "NAME was waiting for a dip to answer.",
+];
+/** For a player a wrong answer put out. */
+const WRONG = [
+  "NAME was rugged.",
+  "NAME got liquidated.",
+  "NAME was sandwiched.",
+  "NAME bought the top.",
+  "NAME got front-run.",
+  "NAME was sniped.",
+  "NAME was dumped on.",
+  "NAME became exit liquidity.",
+  "NAME aped in and was vaporised.",
+  "NAME was sent to zero.",
+  "NAME had their stop loss hunted.",
+  "NAME sold the bottom.",
+];
+/** A big round names its first few casualties in full and lists the rest. */
+const MAX_DEATH_LINES = 6;
 
 type Solo = { question: Question; messageId: number; streak: number; asked: number; cancel: () => void };
 
@@ -86,7 +117,7 @@ export class Battles {
     const user = String(m.userId);
     this.names.set(user, m.name);
     if (c.command === "start" || c.command === "help") await this.chat.send(m.chatId, HELP);
-    else if (c.command === "battle") await this.openLobby(m.chatId, user);
+    else if (c.command === "battle") await this.open(m.chatId, user);
     else if (c.command === "solo") await this.startSolo(m.chatId, user);
     else if (c.command === "stop") await this.stop(m.chatId, user);
   }
@@ -95,8 +126,6 @@ export class Battles {
     const user = String(p.userId);
     this.names.set(user, p.name);
     const [kind, n, pick] = p.data.split(":");
-    if (kind === "j") return this.join(p, user);
-    if (kind === "go") return this.go(p, user);
     if (kind === "p" && (pick === "a" || pick === "b")) return this.answer(p, user, Number(n), pick);
     if (kind === "s" && (pick === "a" || pick === "b")) return this.soloAnswer(p, user, Number(n), pick);
     await this.chat.ack(p.pressId);
@@ -104,61 +133,30 @@ export class Battles {
 
   // Battle
 
-  private lobbyText(l: { players: string[] }) {
-    return `Higher or lower battle.\nIn: ${this.list(l.players)}\n\nJoin, then the one who started it presses Start. It needs at least two players.`;
-  }
-  private lobbyButtons: Button[][] = [
-    [
-      { text: "Join", data: "j" },
-      { text: "Start", data: "go" },
-    ],
-  ];
-
-  private async openLobby(chatId: number, starter: string) {
+  /** Posts the first question straight away. There is no list of who is playing yet: answering it is how a player gets in. */
+  private async open(chatId: number, starter: string) {
     if (this.battles.has(chatId)) {
       await this.chat.send(chatId, "A battle is already open in this chat.");
       return;
     }
     // Held before the first await, so two /battle messages cannot both open one.
-    const lobby: Lobby = { phase: "lobby", starter, players: [starter], messageId: 0, cancel: () => {} };
-    this.battles.set(chatId, lobby);
-    lobby.messageId = await this.chat.send(chatId, this.lobbyText(lobby), this.lobbyButtons);
-    lobby.cancel = this.clock.after(this.opts.lobbyMs, () => void this.begin(chatId));
-  }
-
-  private async join(p: Press, user: string) {
-    const b = this.battles.get(p.chatId);
-    if (b?.phase !== "lobby") return this.chat.ack(p.pressId, "That battle has already started.");
-    if (b.players.includes(user)) return this.chat.ack(p.pressId, "You are in.");
-    b.players.push(user);
-    await this.chat.ack(p.pressId, "You are in.");
-    await this.chat.edit(p.chatId, b.messageId, this.lobbyText(b), this.lobbyButtons);
-  }
-
-  private async go(p: Press, user: string) {
-    const b = this.battles.get(p.chatId);
-    if (b?.phase !== "lobby") return this.chat.ack(p.pressId, "That battle has already started.");
-    if (user !== b.starter) return this.chat.ack(p.pressId, `Only ${this.name(b.starter)} can start it.`);
-    if (b.players.length < 2) return this.chat.ack(p.pressId, "It needs at least two players.");
-    await this.chat.ack(p.pressId);
-    await this.begin(p.chatId);
-  }
-
-  /** Leaves the lobby: into round one with two or more players, closed otherwise. */
-  private async begin(chatId: number) {
-    const b = this.battles.get(chatId);
-    if (b?.phase !== "lobby") return;
-    b.cancel();
-    if (b.players.length < 2) {
-      this.battles.delete(chatId);
-      await this.chat.edit(chatId, b.messageId, "Battle closed: nobody else joined.");
+    const opening: Opening = { phase: "opening", starter, cancel: () => {} };
+    this.battles.set(chatId, opening);
+    let question: Question;
+    try {
+      question = await this.questions.next();
+    } catch {
+      if (this.battles.get(chatId) === opening) this.battles.delete(chatId);
+      await this.chat.send(chatId, "Could not read a question from CoinGecko, so there is no battle. Try /battle again in a moment.");
       return;
     }
-    const game = newGame(b.players, this.opts.maxRounds);
-    const between: Between = { phase: "between", starter: b.starter, game, asked: 0, cancel: () => {} };
-    this.battles.set(chatId, between);
-    await this.chat.edit(chatId, b.messageId, `Battle on.\nIn: ${this.list(game.players)}`);
-    await this.askRound(chatId);
+    if (this.battles.get(chatId) !== opening) return;
+    const seconds = Math.round(this.opts.doorMs / 1000);
+    const text = `Battle. Answer inside ${seconds} seconds to get in: right stays in, wrong is out. First answer counts.\n\n${ask(question)}`;
+    const round: Round = { phase: "round", starter, game: null, question, messageId: 0, asked: 1, picks: {}, cancel: () => {} };
+    this.battles.set(chatId, round);
+    round.messageId = await this.chat.send(chatId, text, picksRow(question, "p:1"));
+    round.cancel = this.clock.after(this.opts.doorMs, () => void this.close(chatId, 1));
   }
 
   private async askRound(chatId: number) {
@@ -186,12 +184,14 @@ export class Battles {
   private async answer(p: Press, user: string, asked: number, pick: Pick) {
     const b = this.battles.get(p.chatId);
     if (b?.phase !== "round" || b.asked !== asked) return this.chat.ack(p.pressId, "That round is over.");
-    if (!b.game.players.includes(user)) return this.chat.ack(p.pressId, "You are not in this battle.");
-    if (!b.game.alive.includes(user)) return this.chat.ack(p.pressId, "You are out.");
+    if (b.game && !b.game.players.includes(user)) return this.chat.ack(p.pressId, "You are not in this battle.");
+    if (b.game && !b.game.alive.includes(user)) return this.chat.ack(p.pressId, "You are out.");
     if (b.picks[user]) return this.chat.ack(p.pressId, `Locked: ${b.question[b.picks[user]].symbol}. First answer counts.`);
     b.picks[user] = pick;
-    await this.chat.ack(p.pressId, `Locked: ${b.question[pick].symbol}`);
-    if (b.game.alive.every((id) => b.picks[id])) await this.close(p.chatId, asked);
+    await this.chat.ack(p.pressId, b.game ? `Locked: ${b.question[pick].symbol}` : `You are in. Locked: ${b.question[pick].symbol}`);
+    // The first question waits out its clock: nobody knows who else is coming.
+    const game = b.game;
+    if (game?.alive.every((id) => b.picks[id])) await this.close(p.chatId, asked);
   }
 
   /** Ends a round: by the clock or because everyone answered, whichever is first. */
@@ -199,13 +199,34 @@ export class Battles {
     const b = this.battles.get(chatId);
     if (b?.phase !== "round" || b.asked !== asked) return;
     b.cancel();
-    const { game, out, replay } = playRound(b.game, b.question.answer, b.picks);
-    const silent = b.game.alive.filter((id) => !b.picks[id]);
+    let before = b.game;
+    if (!before) {
+      const entered = Object.keys(b.picks);
+      if (entered.length < 2) {
+        this.battles.delete(chatId);
+        const why = entered.length ? `Only ${this.name(entered[0])} answered, so there is no battle. /battle to try again.` : "Nobody answered, so there is no battle.";
+        await this.chat.edit(chatId, b.messageId, `${reveal(b.question)}\n\n${why}`);
+        return;
+      }
+      before = newGame(entered, this.opts.maxRounds);
+    }
+    const { game, out, replay } = playRound(before, b.question.answer, b.picks);
+    const silent = before.alive.filter((id) => !b.picks[id]);
+    const wrong = out.filter((id) => b.picks[id]);
     const lines = [reveal(b.question), ""];
-    if (replay) lines.push("Nobody got it, so nobody is out.");
-    else if (out.length) lines.push(`Out: ${this.list(out)}`);
-    else lines.push("Everyone got it.");
-    if (silent.length) lines.push(`No answer: ${this.list(silent)}`);
+    if (!b.game) lines.push(`In the battle: ${this.list(before.players)}`);
+    if (replay) {
+      lines.push("Nobody got it, so nobody is out.");
+      if (silent.length) lines.push(`No answer: ${this.list(silent)}`);
+    } else {
+      if (!out.length) lines.push("Everyone got it.");
+      const deaths = [
+        ...wrong.map((id, i) => ({ id, line: WRONG[(asked * 3 + i) % WRONG.length] })),
+        ...silent.map((id, i) => ({ id, line: GONE[(asked + i) % GONE.length] })),
+      ];
+      for (const d of deaths.slice(0, MAX_DEATH_LINES)) lines.push(d.line.replace("NAME", this.name(d.id)));
+      if (deaths.length > MAX_DEATH_LINES) lines.push(`Also out: ${this.list(deaths.slice(MAX_DEATH_LINES).map((d) => d.id))}`);
+    }
 
     if (isOver(game)) {
       this.battles.delete(chatId);
