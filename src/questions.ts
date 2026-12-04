@@ -7,7 +7,7 @@ import type { Pick } from "./game.ts";
 
 export type Metric = "market_cap" | "volume";
 
-export type Coin = { id: string; symbol: string; name: string; image: string | null; marketCap: number; volume: number };
+export type Coin = { id: string; symbol: string; name: string; image: string | null; marketCap: number; volume: number; /** Its Solana contract address, when CoinGecko lists one. */ address?: string };
 
 /** Daily history of one coin: unix day start (ms) to value. */
 export type History = { marketCaps: Map<number, number>; volumes: Map<number, number> };
@@ -26,6 +26,8 @@ export type Question = {
 };
 
 export const CATEGORY = "solana-meme-coins";
+/** A coin smaller than this today is left out: players should have a fair chance of knowing it, and copies of a known name sit below it. */
+export const MIN_MARKET_CAP = 1_000_000;
 /** Below this the two values are too close for a fair question. */
 export const MIN_RATIO = 1.15;
 
@@ -36,8 +38,16 @@ const marketsParams = { vs_currency: "usd", category: CATEGORY, order: "market_c
 export async function loadCoins(cg: CoinGecko): Promise<Coin[]> {
   const rows = await cg.get<Array<Record<string, any>>>(MARKETS, marketsParams);
   return rows
-    .filter((r) => r.market_cap > 0 && r.total_volume > 0)
+    .filter((r) => r.market_cap >= MIN_MARKET_CAP && r.total_volume > 0)
     .map((r) => ({ id: r.id, symbol: String(r.symbol).toUpperCase(), name: r.name, image: r.image ?? null, marketCap: r.market_cap, volume: r.total_volume }));
+}
+
+/** Every coin's Solana contract address by CoinGecko id. One large call, so the caller keeps it for a day. */
+export async function loadAddresses(cg: CoinGecko): Promise<Map<string, string>> {
+  const rows = await cg.get<Array<{ id: string; platforms?: Record<string, string | null> }>>("/coins/list", { include_platform: true });
+  const out = new Map<string, string>();
+  for (const r of rows) if (r.platforms?.solana) out.set(r.id, r.platforms.solana);
+  return out;
 }
 
 const chartPath = (id: string) => `/coins/${id}/market_chart`;

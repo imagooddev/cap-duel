@@ -35,7 +35,7 @@ export type Options = {
   maxRounds: number;
 };
 
-export const DEFAULTS: Options = { lobbyMs: 90_000, answerMs: 20_000, gapMs: 4_000, maxRounds: 25 };
+export const DEFAULTS: Options = { lobbyMs: 90_000, answerMs: 10_000, gapMs: 4_000, maxRounds: 25 };
 
 type Lobby = { phase: "lobby"; starter: string; players: string[]; messageId: number; cancel: () => void };
 type Round = {
@@ -52,7 +52,7 @@ type Round = {
 type Between = { phase: "between"; starter: string; game: Game; asked: number; cancel: () => void };
 type Battle = Lobby | Round | Between;
 
-type Solo = { question: Question; messageId: number; streak: number; asked: number };
+type Solo = { question: Question; messageId: number; streak: number; asked: number; cancel: () => void };
 
 const picksRow = (q: Question, prefix: string): Button[][] => [
   [
@@ -253,9 +253,21 @@ export class Battles {
       return;
     }
     const n = asked + 1;
+    const seconds = Math.round(this.opts.answerMs / 1000);
     const head = streak ? `${this.name(user)}, ${streak} in a row.` : `${this.name(user)}, solo run.`;
-    const messageId = await this.chat.send(chatId, `${head}\n\n${ask(question)}`, picksRow(question, `s:${n}`));
-    this.solos.set(key, { question, messageId, streak, asked: n });
+    this.solos.get(key)?.cancel();
+    const messageId = await this.chat.send(chatId, `${head} ${seconds} seconds.\n\n${ask(question)}`, picksRow(question, `s:${n}`));
+    const cancel = this.clock.after(this.opts.answerMs, () => void this.soloTimeout(chatId, user, n));
+    this.solos.set(key, { question, messageId, streak, asked: n, cancel });
+  }
+
+  /** The clock ran out on a solo question: the run ends where it stood. */
+  private async soloTimeout(chatId: number, user: string, asked: number) {
+    const key = `${chatId}:${user}`;
+    const s = this.solos.get(key);
+    if (!s || s.asked !== asked) return;
+    this.solos.delete(key);
+    await this.chat.edit(chatId, s.messageId, `${reveal(s.question)}\n\nOut of time. ${this.name(user)} finished on ${s.streak} in a row. /solo to go again.`);
   }
 
   private async soloAnswer(p: Press, user: string, asked: number, pick: Pick) {
@@ -263,6 +275,7 @@ export class Battles {
     const s = this.solos.get(key);
     if (!s || s.asked !== asked || s.messageId !== p.messageId) return this.chat.ack(p.pressId, "That is not your question.");
     this.solos.delete(key);
+    s.cancel();
     const right = pick === s.question.answer;
     await this.chat.ack(p.pressId, right ? "Right" : "Wrong");
     const streak = right ? s.streak + 1 : s.streak;

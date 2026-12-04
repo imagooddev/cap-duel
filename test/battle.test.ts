@@ -4,7 +4,7 @@ import { Battles, type Clock } from "../src/battle.ts";
 import type { Question } from "../src/questions.ts";
 import type { Button, Chat, Message, Press } from "../src/telegram.ts";
 import { command, parts, read } from "../src/telegram.ts";
-import { usd } from "../src/words.ts";
+import { ask, longDate, peek, usd } from "../src/words.ts";
 
 const CHAT = -100;
 const coin = (symbol: string) => ({ id: symbol.toLowerCase(), symbol, name: `${symbol} coin`, image: null, marketCap: 1, volume: 1 });
@@ -153,7 +153,7 @@ test("only the starter stops a battle, and a stopped battle asks nothing more", 
 test("solo counts a streak, ends on the first miss, and ignores another player's press", async () => {
   const t = setup(["a", "b", "a"]);
   await t.say(1, "/solo");
-  assert.match(t.last().text, /u1, solo run\./);
+  assert.match(t.last().text, /u1, solo run\. 10 seconds\./);
   await t.press(2, "s:1:a");
   assert.equal(t.acks.at(-1), "That is not your question.");
   await t.press(1, "s:1:a");
@@ -163,6 +163,27 @@ test("solo counts a streak, ends on the first miss, and ignores another player's
   await t.press(1, "s:3:b");
   assert.match(t.last().text, /Wrong\. u1 finished on 2 in a row\./);
   assert.equal(t.sent.length, 3);
+});
+
+test("a solo question left unanswered ends the run when the clock runs out", async () => {
+  const t = setup(["a", "a"]);
+  await t.say(1, "/solo");
+  await t.press(1, "s:1:a");
+  await t.tick();
+  assert.match(t.sent[1].text, /Out of time\. u1 finished on 1 in a row\./);
+  await t.press(1, "s:2:a");
+  assert.equal(t.acks.at(-1), "That is not your question.");
+  assert.equal(t.sent.length, 2);
+});
+
+test("a question gives the date in full and a hint of each contract address", () => {
+  assert.equal(longDate("2026-10-10"), "October 10, 2026");
+  assert.equal(peek("GJAFwWjJ3vnTsrQVabjBVK2TYB1YtRCQXRDfDgUnpump"), "GJAF****pump");
+  const q = question("a");
+  q.a = { ...q.a, address: "GJAFwWjJ3vnTsrQVabjBVK2TYB1YtRCQXRDfDgUnpump" };
+  const text = ask(q);
+  assert.match(text, /Which had the higher market cap on January 2, 2026\?/);
+  assert.match(text, /A: AAA \(AAA coin\) GJAF\*\*\*\*pump\nB: BBB \(BBB coin\)$/);
 });
 
 test("transport helpers: commands, long text, updates", () => {

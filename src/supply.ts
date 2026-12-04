@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Questions } from "./battle.ts";
 import type { CoinGecko } from "./coingecko.ts";
-import { type Coin, type History, type Metric, type Question, loadCoins, loadHistory, pair, questionNow, questionOnDay } from "./questions.ts";
+import { type Coin, type History, type Question, loadAddresses, loadCoins, loadHistory, pair, questionNow, questionOnDay } from "./questions.ts";
 
 const COINS_TTL_MS = 10 * 60_000;
 const DAY_MS = 86_400_000;
@@ -20,6 +20,8 @@ export class Supply implements Questions {
   private rand: () => number;
   private coins: Coin[] = [];
   private coinsAt = 0;
+  private addresses = new Map<string, string>();
+  private addressesDay = -1;
   private histories = new Map<string, { day: number; history: History }>();
 
   constructor(cg: CoinGecko, opts: { dir?: string; rand?: () => number } = {}) {
@@ -37,7 +39,16 @@ export class Supply implements Questions {
   private async list(): Promise<Coin[]> {
     if (!this.coins.length || Date.now() - this.coinsAt > COINS_TTL_MS) {
       try {
-        this.coins = await loadCoins(this.cg);
+        const coins = await loadCoins(this.cg);
+        if (this.addressesDay !== today()) {
+          try {
+            this.addresses = await loadAddresses(this.cg);
+            this.addressesDay = today();
+          } catch {
+            // Without the addresses a question still stands; it only loses its hint.
+          }
+        }
+        this.coins = coins.map((c) => ({ ...c, address: this.addresses.get(c.id) }));
         this.coinsAt = Date.now();
       } catch (e) {
         // A list ten minutes old still makes fair questions; with none at all there is nothing to ask.
@@ -69,13 +80,12 @@ export class Supply implements Questions {
     return history;
   }
 
-  /** Half the questions are about now, half about a past day both coins were live on. */
+  /** Market cap only: half the questions are about now, half about a past day both coins were live on. */
   async next(): Promise<Question> {
     const coins = await this.list();
     for (let tries = 0; tries < 30; tries++) {
       const [a, b] = pair(coins, this.rand);
-      const metric: Metric = this.rand() < 0.5 ? "market_cap" : "volume";
-      const q = this.rand() < 0.5 ? questionNow(a, b, metric) : questionOnDay(a, await this.history(a.id), b, await this.history(b.id), metric, this.rand);
+      const q = this.rand() < 0.5 ? questionNow(a, b, "market_cap") : questionOnDay(a, await this.history(a.id), b, await this.history(b.id), "market_cap", this.rand);
       if (q) return q;
     }
     throw new Error("No fair question found in 30 tries.");

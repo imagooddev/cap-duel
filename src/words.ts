@@ -17,8 +17,17 @@ export function usd(v: number): string {
 }
 
 const what = (q: Question) => (q.metric === "market_cap" ? "market cap" : "24h volume");
-const when = (q: Question) => (q.date ? `on ${q.date}` : "right now");
-const label = (c: { symbol: string; name: string }) => `${c.symbol} (${c.name})`;
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/** "2026-10-10" as "October 10, 2026". */
+export function longDate(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${MONTHS[m - 1]} ${d}, ${y}`;
+}
+/** A hint, not the address: enough to tell a coin from a copy of it, too little to look it up with. */
+export const peek = (address: string) => (address.length > 8 ? `${address.slice(0, 4)}****${address.slice(-4)}` : address);
+
+const when = (q: Question) => (q.date ? `on ${longDate(q.date)}` : "right now");
+const label = (c: { symbol: string; name: string; address?: string }) => `${c.symbol} (${c.name})${c.address ? ` ${peek(c.address)}` : ""}`;
 
 export const ask = (q: Question) => `Which ${q.date ? "had" : "has"} the higher ${what(q)} ${when(q)}?\n\nA: ${label(q.a)}\nB: ${label(q.b)}`;
 
@@ -37,7 +46,7 @@ export const HELP = [
   "Higher or lower, with Solana coins.",
   "",
   "/battle starts a battle in this chat. Everyone who joins gets the same question; a wrong answer or no answer puts you out, and the last one in wins.",
-  "/solo plays alone: how many can you get in a row?",
+  "/solo plays alone: how many can you get in a row? Every question is on the clock.",
   "/stop ends the battle you started.",
   "",
   "Every question and answer is read from the CoinGecko API.",
