@@ -10,8 +10,10 @@ export type Metric = "market_cap" | "volume" | OnChainMetric;
 export type OnChainMetric = "holders" | "top10";
 
 export type Coin = { id: string; symbol: string; name: string; image: string | null; marketCap: number; volume: number; /** Its Solana contract address, when CoinGecko lists one. */ address?: string;
-  /** How many chains CoinGecko lists it on. On more than one, its Solana figures may be a small wrapped copy's. */
+  /** How many chains CoinGecko lists it on. */
   chains?: number;
+  /** The chain it was issued on, read for a coin on more than one: elsewhere than Solana, its Solana figures are a wrapped copy's. */
+  home?: string;
   /** Wallets holding it on Solana. */
   holders?: number;
   /** Percent of the supply its ten largest holders own on Solana. */
@@ -70,16 +72,26 @@ export async function loadHolders(cg: CoinGecko, address: string): Promise<{ hol
   return holders > 0 && top10 > 0 ? { holders, top10 } : null;
 }
 
-/** Whether a coin's Solana holder figures describe the whole coin: it has an address and lives on Solana alone. */
-export const solanaOnly = (c: Coin) => Boolean(c.address) && c.chains === 1;
+/** The chain a coin was issued on, as CoinGecko names it ("solana", "ethereum"). One call; it does not change. */
+export async function loadHome(cg: CoinGecko, id: string): Promise<string | null> {
+  const r = await cg.get<{ asset_platform_id?: string | null }>(`/coins/${id}`, { localization: false, tickers: false, market_data: false, community_data: false, developer_data: false, sparkline: false });
+  return r.asset_platform_id ?? null;
+}
+
+/**
+ * Whether a coin's Solana holder figures describe the coin itself: it is on
+ * Solana alone, or it was issued there and only bridged elsewhere (BONK,
+ * WIF). A coin issued on another chain has a wrapped copy on Solana.
+ */
+export const solanaHome = (c: Coin) => Boolean(c.address) && (c.chains === 1 || c.home === "solana");
 
 /**
  * Which of two coins has more holders, or the more concentrated ones, on
- * Solana. Null when either coin is also on another chain: a wrapped copy
+ * Solana. Null when either coin was issued on another chain: a wrapped copy
  * with a handful of holders would make the question unfair.
  */
 export function questionOnChain(a: Coin, b: Coin, metric: OnChainMetric): Question | null {
-  if (!solanaOnly(a) || !solanaOnly(b)) return null;
+  if (!solanaHome(a) || !solanaHome(b)) return null;
   const v = (c: Coin) => (metric === "holders" ? c.holders : c.top10) ?? 0;
   return build(a, b, metric, null, v(a), v(b), [sourceOf(infoPath(a.address as string)), sourceOf(infoPath(b.address as string))]);
 }

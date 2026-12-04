@@ -75,9 +75,9 @@ test("a pair is two different coins", () => {
   }
 });
 
-const sol = (id: string, holders: number, top10: number, chains = 1): Coin => ({ ...coin(id, 2_000_000, 1), address: `${id}Address11111111111111111111111111111111`, chains, holders, top10 });
+const sol = (id: string, holders: number, top10: number, chains = 1, home?: string): Coin => ({ ...coin(id, 2_000_000, 1), address: `${id}Address11111111111111111111111111111111`, chains, home, holders, top10 });
 
-test("holder questions are asked in their own words, between coins that live on Solana alone", () => {
+test("holder questions are asked in their own words, between coins issued on Solana", () => {
   const q = questionOnChain(sol("x", 120_000, 22.44), sol("y", 9_000, 61.07), "holders");
   assert.equal(q?.answer, "a");
   assert.match(ask(q as NonNullable<typeof q>), /^Which has more holders on Solana right now\?/);
@@ -86,20 +86,25 @@ test("holder questions are asked in their own words, between coins that live on 
   assert.equal(t?.answer, "b");
   assert.match(ask(t as NonNullable<typeof t>), /^In which coin do the 10 biggest holders own more of the supply\?/);
   assert.match(reveal(t as NonNullable<typeof t>), /xAdd\*\*\*\*1111 22\.4%\n.*61\.1%\nAnswer: Y/);
-  // A coin also on another chain may be a wrapped copy with a handful of holders.
+  // A coin issued on another chain has a wrapped copy on Solana, with a handful of holders.
+  assert.equal(questionOnChain(sol("x", 120_000, 22), sol("y", 3, 99, 2, "ethereum"), "holders"), null);
   assert.equal(questionOnChain(sol("x", 120_000, 22), sol("y", 3, 99, 2), "holders"), null);
+  // One issued on Solana and bridged out is asked about like any other.
+  assert.equal(questionOnChain(sol("x", 120_000, 22), sol("y", 900_000, 40, 5, "solana"), "holders")?.answer, "b");
   assert.equal(questionOnChain(sol("x", 120_000, 22), { ...sol("y", 0, 0), holders: undefined }, "holders"), null);
 });
 
 function fakeGecko(infoCalls: string[]) {
   const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
-  const markets = ["aaa", "bbb", "ccc"].map((id, i) => ({ id, symbol: id, name: id, image: null, market_cap: (i + 2) * 1e6, total_volume: 5 }));
+  const markets = ["aaa", "bbb", "ccc", "ddd"].map((id, i) => ({ id, symbol: id, name: id, image: null, market_cap: (i + 2) * 1e6, total_volume: 5 }));
   const list = [
     { id: "aaa", platforms: { solana: "AaaMint" } },
     { id: "bbb", platforms: { solana: "BbbMint" } },
     { id: "ccc", platforms: { solana: "CccMint", ethereum: "0xccc" } },
+    { id: "ddd", platforms: { solana: "DddMint", base: "0xddd" } },
   ];
-  const holders: Record<string, [number, string]> = { AaaMint: [50_000, "30.5"], BbbMint: [4_000, "71.25"], CccMint: [1, "100"] };
+  const homes: Record<string, string> = { ccc: "ethereum", ddd: "solana" };
+  const holders: Record<string, [number, string]> = { AaaMint: [50_000, "30.5"], BbbMint: [4_000, "71.25"], CccMint: [1, "100"], DddMint: [900_000, "40"] };
   return new CoinGecko({
     key: "test",
     perMinute: 60_000,
@@ -107,6 +112,8 @@ function fakeGecko(infoCalls: string[]) {
       const url = String(input);
       if (url.includes("/coins/markets")) return answer(markets);
       if (url.includes("/coins/list")) return answer(list);
+      const id = /\/coins\/(\w+)\?/.exec(url)?.[1];
+      if (id) return answer({ asset_platform_id: homes[id] });
       const mint = /tokens\/(\w+)\/info/.exec(url)?.[1] as string;
       infoCalls.push(mint);
       return answer({ data: { attributes: { holders: { count: holders[mint][0], distribution_percentage: { top_10: holders[mint][1] } } } } });
@@ -114,19 +121,24 @@ function fakeGecko(infoCalls: string[]) {
   });
 }
 
-test("the supply reads chains and holders, keeps a wrapped coin out of holder questions, and reads each coin once", async () => {
+test("the supply keeps a wrapped coin out of holder questions, lets a bridged Solana coin in, and reads each coin once", async () => {
   const infoCalls: string[] = [];
   const cg = fakeGecko(infoCalls);
   assert.deepEqual((await loadAddresses(cg)).get("ccc"), { address: "CccMint", chains: 2 });
   assert.deepEqual(await loadHolders(cg, "BbbMint"), { holders: 4_000, top10: 71.25 });
   infoCalls.length = 0;
-  // 0.6 picks a holders question every time, and the same pair.
-  const supply = new Supply(cg, { dir: `${process.env.TMPDIR ?? "/tmp"}/capduel-test-history`, rand: () => 0.6 });
-  assert.equal(await supply.warm(), 3);
-  const q = await supply.next();
-  assert.equal(q.metric, "holders");
-  assert.deepEqual([q.a.id, q.b.id].sort(), ["aaa", "bbb"]);
-  assert.equal(q[q.answer].id, "aaa");
-  await supply.next();
-  assert.deepEqual(infoCalls.sort(), ["AaaMint", "BbbMint"]);
+  // 0.6 picks a holders question every time; the pair moves so every coin that may be asked about is.
+  const picks = [0.6, 0, 0, 0.6, 0.99, 0.99, 0.6, 0, 0.99, 0.6, 0, 0];
+  let n = 0;
+  const supply = new Supply(cg, { dir: `${process.env.TMPDIR ?? "/tmp"}/capduel-test-history`, rand: () => picks[n++ % picks.length] });
+  assert.equal(await supply.warm(), 4);
+  const asked = new Set<string>();
+  for (let i = 0; i < 4; i++) {
+    const q = await supply.next();
+    assert.equal(q.metric, "holders");
+    asked.add(q.a.id).add(q.b.id);
+  }
+  assert.deepEqual([...asked].sort(), ["aaa", "bbb", "ddd"]);
+  assert.deepEqual([...new Set(infoCalls)].sort(), ["AaaMint", "BbbMint", "DddMint"]);
+  assert.equal(infoCalls.length, 3);
 });

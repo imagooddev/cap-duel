@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Questions } from "./battle.ts";
 import type { CoinGecko } from "./coingecko.ts";
-import { type Coin, type History, type Question, loadAddresses, loadCoins, loadHistory, loadHolders, pair, questionNow, questionOnChain, questionOnDay, solanaOnly } from "./questions.ts";
+import { type Coin, type History, type Question, loadAddresses, loadCoins, loadHistory, loadHolders, loadHome, pair, questionNow, questionOnChain, questionOnDay, solanaHome } from "./questions.ts";
 
 const COINS_TTL_MS = 10 * 60_000;
 const DAY_MS = 86_400_000;
@@ -23,6 +23,7 @@ export class Supply implements Questions {
   private coins: Coin[] = [];
   private coinsAt = 0;
   private addresses = new Map<string, { address: string; chains: number }>();
+  private homes = new Map<string, string | null>();
   private holders = new Map<string, { at: number; value: { holders: number; top10: number } | null }>();
   private addressesDay = -1;
   private histories = new Map<string, { day: number; history: History }>();
@@ -51,7 +52,17 @@ export class Supply implements Questions {
             // Without the addresses a question still stands; it only loses its hint.
           }
         }
-        this.coins = coins.map((c) => ({ ...c, address: this.addresses.get(c.id)?.address, chains: this.addresses.get(c.id)?.chains }));
+        // A coin on several chains is asked for its home once: a dozen or so calls in all.
+        for (const c of coins) {
+          if ((this.addresses.get(c.id)?.chains ?? 0) > 1 && !this.homes.has(c.id)) {
+            try {
+              this.homes.set(c.id, await loadHome(this.cg, c.id));
+            } catch {
+              // Not known yet: the coin stays on market cap questions and is asked for again next time.
+            }
+          }
+        }
+        this.coins = coins.map((c) => ({ ...c, address: this.addresses.get(c.id)?.address, chains: this.addresses.get(c.id)?.chains, home: this.homes.get(c.id) ?? undefined }));
         this.coinsAt = Date.now();
       } catch (e) {
         // A list ten minutes old still makes fair questions; with none at all there is nothing to ask.
@@ -101,12 +112,12 @@ export class Supply implements Questions {
   /**
    * Half the questions are market cap, now or on a past day both coins were
    * live on. The other half are Solana on-chain: three in five on holders,
-   * two in five on the share the ten largest hold, between coins that live
-   * on Solana alone.
+   * two in five on the share the ten largest hold, between coins issued on
+   * Solana.
    */
   async next(): Promise<Question> {
     const coins = await this.list();
-    const native = coins.filter(solanaOnly);
+    const native = coins.filter(solanaHome);
     for (let tries = 0; tries < 30; tries++) {
       const kind = this.rand();
       let q: Question | null;
