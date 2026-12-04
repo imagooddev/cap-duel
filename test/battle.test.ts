@@ -1,0 +1,190 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Battles, type Clock } from "../src/battle.ts";
+import type { Question } from "../src/questions.ts";
+import type { Button, Chat, Message, Press } from "../src/telegram.ts";
+import { command, parts, read } from "../src/telegram.ts";
+import { usd } from "../src/words.ts";
+
+const CHAT = -100;
+const coin = (symbol: string) => ({ id: symbol.toLowerCase(), symbol, name: `${symbol} coin`, image: null, marketCap: 1, volume: 1 });
+const question = (answer: "a" | "b"): Question => ({
+  a: coin("AAA"),
+  b: coin("BBB"),
+  metric: "market_cap",
+  date: "2026-01-02",
+  values: answer === "a" ? { a: 2_000_000, b: 1_000_000 } : { a: 1_000_000, b: 2_000_000 },
+  answer,
+  ratio: 2,
+  sources: [],
+});
+
+function setup(answers: Array<"a" | "b">) {
+  const sent: Array<{ id: number; text: string; buttons?: Button[][] }> = [];
+  const acks: string[] = [];
+  const chat: Chat = {
+    send: async (_c, text, buttons) => {
+      sent.push({ id: sent.length + 1, text, buttons });
+      return sent.length;
+    },
+    edit: async (_c, id, text, buttons) => {
+      sent[id - 1] = { id, text, buttons };
+    },
+    ack: async (_p, note) => {
+      acks.push(note ?? "");
+    },
+  };
+  const timers: Array<{ ms: number; fn: () => void; live: boolean }> = [];
+  const clock: Clock = {
+    after: (ms, fn) => {
+      const t = { ms, fn, live: true };
+      timers.push(t);
+      return () => {
+        t.live = false;
+      };
+    },
+  };
+  let i = 0;
+  const battles = new Battles(chat, { next: async () => question(answers[i++] ?? "a") }, clock, { maxRounds: 3 });
+  const say = (userId: number, text: string) => battles.onMessage({ kind: "message", chatId: CHAT, userId, name: `u${userId}`, text, group: true } satisfies Message);
+  const press = (userId: number, data: string, messageId = sent.length) =>
+    battles.onPress({ kind: "press", chatId: CHAT, userId, name: `u${userId}`, data, messageId, pressId: "x" } satisfies Press);
+  /** Fires the newest live timer and waits for what it started. */
+  const tick = async () => {
+    const t = timers.findLast((x) => x.live);
+    assert.ok(t, "no live timer");
+    t.live = false;
+    t.fn();
+    await new Promise((r) => setImmediate(r));
+  };
+  const last = () => sent[sent.length - 1];
+  return { sent, acks, say, press, tick, last, timers };
+}
+
+test("a battle runs from lobby to a winner", async () => {
+  const t = setup(["a", "b"]);
+  await t.say(1, "/battle");
+  await t.press(2, "j");
+  await t.press(3, "j");
+  assert.match(t.sent[0].text, /In: u1, u2, u3/);
+  await t.press(2, "go");
+  assert.equal(t.acks.at(-1), "Only u1 can start it.");
+  await t.press(1, "go");
+  assert.match(t.last().text, /Round 1\./);
+  assert.deepEqual(t.last().buttons?.[0].map((b) => b.data), ["p:1:a", "p:1:b"]);
+
+  await t.press(1, "p:1:a");
+  await t.press(1, "p:1:b");
+  assert.match(t.acks.at(-1) as string, /Locked: AAA\. First answer counts\./);
+  await t.press(2, "p:1:a");
+  await t.press(3, "p:1:b");
+  assert.match(t.last().text, /Answer: AAA/);
+  assert.match(t.last().text, /Out: u3/);
+  assert.match(t.last().text, /Data provided by CoinGecko/);
+
+  await t.tick();
+  assert.match(t.last().text, /Round 2\./);
+  await t.press(3, "p:2:b");
+  assert.equal(t.acks.at(-1), "You are out.");
+  await t.press(9, "p:2:b");
+  assert.equal(t.acks.at(-1), "You are not in this battle.");
+  await t.press(1, "p:1:b");
+  assert.equal(t.acks.at(-1), "That round is over.");
+  await t.press(1, "p:2:b");
+  await t.press(2, "p:2:a");
+  assert.match(t.last().text, /u1 wins\./);
+  assert.match(t.last().text, /u1: 2\nu2: 1\nu3: 0/);
+});
+
+test("the clock closes a round and a player who did not answer is out", async () => {
+  const t = setup(["a"]);
+  await t.say(1, "/battle");
+  await t.press(2, "j");
+  await t.press(1, "go");
+  await t.press(1, "p:1:a");
+  await t.tick();
+  assert.match(t.last().text, /No answer: u2/);
+  assert.match(t.last().text, /u1 wins\./);
+});
+
+test("when everyone is wrong nobody goes out, and the rounds run out to a shared win", async () => {
+  const t = setup(["a", "a", "a"]);
+  await t.say(1, "/battle");
+  await t.press(2, "j");
+  await t.press(1, "go");
+  for (const n of [1, 2, 3]) {
+    await t.press(1, `p:${n}:b`);
+    await t.press(2, `p:${n}:b`);
+    if (n < 3) {
+      assert.match(t.last().text, /Nobody got it, so nobody is out\./);
+      await t.tick();
+    }
+  }
+  assert.match(t.last().text, /Shared win: u1, u2\./);
+});
+
+test("a lobby nobody joins closes on its own, and a second /battle is refused while one is open", async () => {
+  const t = setup([]);
+  await t.say(1, "/battle@some_bot");
+  await t.say(2, "/battle");
+  assert.equal(t.last().text, "A battle is already open in this chat.");
+  await t.press(1, "go");
+  assert.equal(t.acks.at(-1), "It needs at least two players.");
+  await t.tick();
+  assert.equal(t.sent[0].text, "Battle closed: nobody else joined.");
+  await t.say(2, "/battle");
+  assert.match(t.last().text, /In: u2/);
+});
+
+test("only the starter stops a battle, and a stopped battle asks nothing more", async () => {
+  const t = setup(["a", "a"]);
+  await t.say(1, "/battle");
+  await t.press(2, "j");
+  await t.press(1, "go");
+  await t.say(2, "/stop");
+  assert.equal(t.last().text, "Only u1 can stop this battle.");
+  await t.say(1, "/stop");
+  assert.equal(t.last().text, "Battle stopped. Nobody wins.");
+  assert.equal(t.timers.some((x) => x.live), false);
+  await t.press(1, "p:1:a");
+  assert.equal(t.acks.at(-1), "That round is over.");
+});
+
+test("solo counts a streak, ends on the first miss, and ignores another player's press", async () => {
+  const t = setup(["a", "b", "a"]);
+  await t.say(1, "/solo");
+  assert.match(t.last().text, /u1, solo run\./);
+  await t.press(2, "s:1:a");
+  assert.equal(t.acks.at(-1), "That is not your question.");
+  await t.press(1, "s:1:a");
+  assert.match(t.sent[0].text, /Right\. 1 in a row\./);
+  assert.match(t.last().text, /u1, 1 in a row\./);
+  await t.press(1, "s:2:b");
+  await t.press(1, "s:3:b");
+  assert.match(t.last().text, /Wrong\. u1 finished on 2 in a row\./);
+  assert.equal(t.sent.length, 3);
+});
+
+test("transport helpers: commands, long text, updates", () => {
+  assert.deepEqual(command("/battle@some_bot 5"), { command: "battle", rest: "5" });
+  assert.equal(command("hello /battle"), null);
+  const long = `${"x".repeat(3000)}\n${"y".repeat(3000)}`;
+  assert.deepEqual(parts(long).map((p) => p.length), [3000, 3000]);
+  assert.equal(read({ update_id: 1, message: { text: "hi", from: { id: 5, is_bot: true }, chat: { id: 1, type: "private" } } }), null);
+  assert.deepEqual(read({ update_id: 1, callback_query: { id: "q", data: "j", from: { id: 5, username: "abc" }, message: { message_id: 7, chat: { id: -1 } } } }), {
+    kind: "press",
+    chatId: -1,
+    userId: 5,
+    name: "@abc",
+    data: "j",
+    messageId: 7,
+    pressId: "q",
+  });
+});
+
+test("dollars print at three significant figures", () => {
+  assert.equal(usd(1_234_567), "$1.23M");
+  assert.equal(usd(45_600), "$45.6K");
+  assert.equal(usd(812.4), "$812");
+  assert.equal(usd(2_000_000_000), "$2B");
+});

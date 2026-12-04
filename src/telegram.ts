@@ -1,0 +1,191 @@
+// The Telegram Bot API over fetch, by long polling. No dependencies. The rest
+// of the code talks to the `Chat` interface, so tests run against a fake one.
+// Messages go out as plain text: coin names and tickers are other people's
+// words and are never parsed as markup.
+
+export type Button = { text: string; data: string };
+
+export type Message = {
+  kind: "message";
+  chatId: number;
+  userId: number;
+  name: string;
+  text: string;
+  /** True in a group or supergroup, false in a private chat. */
+  group: boolean;
+};
+
+export type Press = {
+  kind: "press";
+  chatId: number;
+  userId: number;
+  name: string;
+  data: string;
+  messageId: number;
+  pressId: string;
+};
+
+export type Incoming = Message | Press;
+
+export interface Chat {
+  /** Sends a message and returns its id. */
+  send(chatId: number, text: string, buttons?: Button[][]): Promise<number>;
+  /** Replaces a message's text; buttons left out are removed. */
+  edit(chatId: number, messageId: number, text: string, buttons?: Button[][]): Promise<void>;
+  /** Answers a button press, with a short note only the presser sees. */
+  ack(pressId: string, note?: string): Promise<void>;
+}
+
+/** Telegram's limit for one message. */
+export const MAX_TEXT = 4096;
+
+/** Splits long text at line ends so each part fits one message. */
+export function parts(text: string, max = MAX_TEXT): string[] {
+  const out: string[] = [];
+  let rest = text;
+  while (rest.length > max) {
+    const cut = rest.lastIndexOf("\n", max);
+    const at = cut > max / 2 ? cut : max;
+    out.push(rest.slice(0, at));
+    rest = rest.slice(at).replace(/^\n/, "");
+  }
+  if (rest.length) out.push(rest);
+  return out;
+}
+
+/** "/battle@some_bot 5" becomes { command: "battle", rest: "5" }; null for ordinary text. */
+export function command(text: string): { command: string; rest: string } | null {
+  const m = /^\/([a-z0-9_]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  return m ? { command: m[1].toLowerCase(), rest: (m[2] ?? "").trim() } : null;
+}
+
+const keyboard = (buttons?: Button[][]) =>
+  buttons?.length ? { inline_keyboard: buttons.map((row) => row.map((b) => ({ text: b.text, callback_data: b.data }))) } : undefined;
+
+const displayName = (u: Record<string, any> | undefined) =>
+  u?.username ? `@${u.username}` : [u?.first_name, u?.last_name].filter(Boolean).join(" ") || "someone";
+
+export class Telegram implements Chat {
+  private base: string;
+  private fetcher: typeof fetch;
+  private offset = 0;
+  private stopped = false;
+
+  constructor(opts: { token?: string; fetch?: typeof fetch } = {}) {
+    const token = opts.token ?? process.env.TELEGRAM_BOT_TOKEN;
+    if (!token) throw new Error("TELEGRAM_BOT_TOKEN is not set.");
+    this.base = `https://api.telegram.org/bot${token}`;
+    this.fetcher = opts.fetch ?? fetch;
+  }
+
+  /** One Bot API call. A flood wait is honoured once; any other failure throws without the token in it. */
+  private async call<T>(method: string, body: Record<string, unknown>, timeoutMs = 20_000): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      let res: Response;
+      try {
+        res = await this.fetcher(`${this.base}/${method}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (e) {
+        throw new Error(`Telegram ${method} failed: ${e instanceof Error ? e.name : "network error"}`);
+      }
+      const json = (await res.json().catch(() => null)) as { ok: boolean; result?: T; description?: string; parameters?: { retry_after?: number } } | null;
+      if (json?.ok) return json.result as T;
+      const wait = json?.parameters?.retry_after;
+      if (res.status === 429 && wait && attempt === 0) {
+        await new Promise((r) => setTimeout(r, (wait + 1) * 1000));
+        continue;
+      }
+      throw new Error(`Telegram ${method} failed: ${res.status} ${json?.description ?? ""}`.trim());
+    }
+  }
+
+  async send(chatId: number, text: string, buttons?: Button[][]): Promise<number> {
+    const chunks = parts(text);
+    let id = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      const last = i === chunks.length - 1;
+      const m = await this.call<{ message_id: number }>("sendMessage", {
+        chat_id: chatId,
+        text: chunks[i],
+        link_preview_options: { is_disabled: true },
+        reply_markup: last ? keyboard(buttons) : undefined,
+      });
+      id = m.message_id;
+    }
+    return id;
+  }
+
+  async edit(chatId: number, messageId: number, text: string, buttons?: Button[][]): Promise<void> {
+    try {
+      await this.call("editMessageText", {
+        chat_id: chatId,
+        message_id: messageId,
+        text: text.slice(0, MAX_TEXT),
+        link_preview_options: { is_disabled: true },
+        reply_markup: keyboard(buttons),
+      });
+    } catch (e) {
+      // Telegram refuses an edit that changes nothing. That is not a failure.
+      if (!(e instanceof Error && e.message.includes("not modified"))) throw e;
+    }
+  }
+
+  async ack(pressId: string, note?: string): Promise<void> {
+    // A press answered too late is refused by Telegram; nothing is lost by it.
+    await this.call("answerCallbackQuery", { callback_query_id: pressId, text: note }).catch(() => {});
+  }
+
+  /** The bot's own account, to check the token before polling. */
+  me(): Promise<{ id: number; username: string }> {
+    return this.call("getMe", {});
+  }
+
+  /** Sets the commands Telegram shows in its menu. */
+  async setCommands(commands: Array<{ command: string; description: string }>): Promise<void> {
+    await this.call("setMyCommands", { commands });
+  }
+
+  stop() {
+    this.stopped = true;
+  }
+
+  /**
+   * Long-polls until stopped. Each update goes to `handle` without waiting
+   * for the one before, so one slow answer never holds up another chat; a
+   * handler that throws is reported and the loop goes on.
+   */
+  async poll(handle: (u: Incoming) => Promise<void>, onError: (e: unknown) => void = console.error): Promise<void> {
+    while (!this.stopped) {
+      let updates: Array<Record<string, any>>;
+      try {
+        updates = await this.call("getUpdates", { offset: this.offset, timeout: 50, allowed_updates: ["message", "callback_query"] }, 65_000);
+      } catch (e) {
+        onError(e);
+        await new Promise((r) => setTimeout(r, 3_000));
+        continue;
+      }
+      for (const u of updates) {
+        this.offset = u.update_id + 1;
+        const incoming = read(u);
+        if (incoming) handle(incoming).catch(onError);
+      }
+    }
+  }
+}
+
+/** Shapes one Bot API update; null for anything this code does not handle. */
+export function read(u: Record<string, any>): Incoming | null {
+  const m = u.message;
+  if (m?.text && m.from && !m.from.is_bot) {
+    return { kind: "message", chatId: m.chat.id, userId: m.from.id, name: displayName(m.from), text: m.text, group: m.chat.type !== "private" };
+  }
+  const c = u.callback_query;
+  if (c?.data && c.message) {
+    return { kind: "press", chatId: c.message.chat.id, userId: c.from.id, name: displayName(c.from), data: c.data, messageId: c.message.message_id, pressId: c.id };
+  }
+  return null;
+}

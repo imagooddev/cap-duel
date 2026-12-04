@@ -1,0 +1,91 @@
+// Questions: two Solana coins, one metric, one moment. The answer and both
+// values are read from CoinGecko data, never made up, and a question whose
+// two values are too close to call fairly is not asked.
+
+import { CoinGecko, sourceOf } from "./coingecko.ts";
+import type { Pick } from "./game.ts";
+
+export type Metric = "market_cap" | "volume";
+
+export type Coin = { id: string; symbol: string; name: string; image: string | null; marketCap: number; volume: number };
+
+/** Daily history of one coin: unix day start (ms) to value. */
+export type History = { marketCaps: Map<number, number>; volumes: Map<number, number> };
+
+export type Question = {
+  a: Coin;
+  b: Coin;
+  metric: Metric;
+  /** ISO date (YYYY-MM-DD) for a past day, null for now. */
+  date: string | null;
+  values: { a: number; b: number };
+  answer: Pick;
+  /** Larger value over the smaller. Closer to 1 is harder. */
+  ratio: number;
+  sources: string[];
+};
+
+export const CATEGORY = "solana-meme-coins";
+/** Below this the two values are too close for a fair question. */
+export const MIN_RATIO = 1.15;
+
+const MARKETS = "/coins/markets";
+const marketsParams = { vs_currency: "usd", category: CATEGORY, order: "market_cap_desc", per_page: 250, page: 1 };
+
+/** The coins in play: Solana meme coins by market cap, with both figures present. */
+export async function loadCoins(cg: CoinGecko): Promise<Coin[]> {
+  const rows = await cg.get<Array<Record<string, any>>>(MARKETS, marketsParams);
+  return rows
+    .filter((r) => r.market_cap > 0 && r.total_volume > 0)
+    .map((r) => ({ id: r.id, symbol: String(r.symbol).toUpperCase(), name: r.name, image: r.image ?? null, marketCap: r.market_cap, volume: r.total_volume }));
+}
+
+const chartPath = (id: string) => `/coins/${id}/market_chart`;
+const chartParams = { vs_currency: "usd", days: "max", interval: "daily" };
+
+/** One call per coin; the caller keeps the result, since history does not change. */
+export async function loadHistory(cg: CoinGecko, id: string): Promise<History> {
+  const r = await cg.get<{ market_caps: Array<[number, number]>; total_volumes: Array<[number, number]> }>(chartPath(id), chartParams);
+  const day = (ms: number) => Math.floor(ms / 86_400_000) * 86_400_000;
+  const today = day(Date.now());
+  // The last point is the current, unfinished day. A past-day question never uses it.
+  const closed = (rows: Array<[number, number]>) => new Map(rows.filter(([t, v]) => day(t) < today && v > 0).map(([t, v]) => [day(t), v]));
+  return { marketCaps: closed(r.market_caps), volumes: closed(r.total_volumes) };
+}
+
+function build(a: Coin, b: Coin, metric: Metric, date: string | null, va: number, vb: number, sources: string[]): Question | null {
+  if (!(va > 0) || !(vb > 0)) return null;
+  const ratio = Math.max(va, vb) / Math.min(va, vb);
+  if (ratio < MIN_RATIO) return null;
+  return { a, b, metric, date, values: { a: va, b: vb }, answer: va > vb ? "a" : "b", ratio, sources };
+}
+
+/** Which of two coins is bigger right now, from the list already loaded. */
+export function questionNow(a: Coin, b: Coin, metric: Metric): Question | null {
+  const v = (c: Coin) => (metric === "market_cap" ? c.marketCap : c.volume);
+  return build(a, b, metric, null, v(a), v(b), [sourceOf(MARKETS, marketsParams)]);
+}
+
+/**
+ * Which of two coins was bigger on a past day when both were live. `rand`
+ * picks the day among those both histories cover; null when they share none.
+ */
+export function questionOnDay(a: Coin, ha: History, b: Coin, hb: History, metric: Metric, rand: () => number = Math.random): Question | null {
+  const [ma, mb] = metric === "market_cap" ? [ha.marketCaps, hb.marketCaps] : [ha.volumes, hb.volumes];
+  const shared = [...ma.keys()].filter((d) => mb.has(d));
+  if (!shared.length) return null;
+  const d = shared[Math.floor(rand() * shared.length)];
+  return build(a, b, metric, new Date(d).toISOString().slice(0, 10), ma.get(d) as number, mb.get(d) as number, [
+    sourceOf(chartPath(a.id), chartParams),
+    sourceOf(chartPath(b.id), chartParams),
+  ]);
+}
+
+/** Two different coins from the list. */
+export function pair(coins: Coin[], rand: () => number = Math.random): [Coin, Coin] {
+  if (coins.length < 2) throw new Error("Need at least two coins.");
+  const i = Math.floor(rand() * coins.length);
+  let j = Math.floor(rand() * (coins.length - 1));
+  if (j >= i) j++;
+  return [coins[i], coins[j]];
+}
