@@ -1,0 +1,10 @@
+# The bot reads Telegram by long polling, so it serves nothing and needs no
+# volume: its history cache is read again from the API after a restart.
+# Run one copy only: two would take each other's updates.
+# Set `app` to the name the app was created under.
+app = "capduel-bot"
+primary_region = "ams"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
