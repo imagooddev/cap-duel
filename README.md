@@ -10,7 +10,7 @@ Built from 1 December 2026 for the Long Tail hackathon (CoinGecko API x Supertea
 
 - **`/battle`** starts a battle in the chat. The first question stays open for 20 seconds, and answering it is how you get in.
 - **Each round** everyone still in gets the same question and 10 seconds to tap A or B. A wrong answer or no answer puts you out.
-- **The last one in wins.** If the final players go out together they share it, and a battle ends after 25 rounds at the latest.
+- **The last one in wins.** If everyone left gets a question wrong, nobody goes out and the round is played again, so a battle always has a winner. After 25 rounds whoever is still in shares the win.
 - **`/solo`** plays alone against the clock: how many in a row?
 - **`/stop`** ends the battle you started.
 
