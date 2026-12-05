@@ -24,4 +24,4 @@ To be written against the finished build.
 
 To be added.
 
-Data provided by [CoinGecko](https://www.coingecko.com/en/api).
+Powered by [CoinGecko API](https://www.coingecko.com/en/api/).

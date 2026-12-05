@@ -4,8 +4,8 @@
 
 const BASE = "https://pro-api.coingecko.com/api/v3";
 
-export const ATTRIBUTION = "Data provided by CoinGecko";
-export const ATTRIBUTION_URL = "https://www.coingecko.com/en/api";
+export const ATTRIBUTION = "Powered by CoinGecko API";
+export const ATTRIBUTION_URL = "https://www.coingecko.com/en/api/";
 
 export type Params = Record<string, string | number | boolean | undefined>;
 

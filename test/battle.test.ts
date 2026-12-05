@@ -79,7 +79,7 @@ test("a battle runs from its first question to a winner", async () => {
   assert.match(t.last().text, /Answer: AAA/);
   assert.match(t.last().text, /In the battle: u1, u2, u3/);
   assert.match(t.last().text, /u3 bought the top\./);
-  assert.match(t.last().text, /Data provided by CoinGecko/);
+  assert.match(t.last().text, /Powered by CoinGecko API/);
 
   await t.tick();
   assert.match(t.last().text, /Round 2\./);
