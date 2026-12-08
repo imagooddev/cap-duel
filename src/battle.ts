@@ -13,6 +13,11 @@ export interface Questions {
   next(): Promise<Question>;
 }
 
+/** Draws the picture a question is asked with. */
+export interface Pictures {
+  draw(q: Question): Promise<Uint8Array>;
+}
+
 export interface Clock {
   /** Runs `fn` after `ms`; the returned function cancels it. */
   after(ms: number, fn: () => void): () => void;
@@ -97,17 +102,21 @@ export class Battles {
   private questions: Questions;
   private clock: Clock;
   private opts: Options;
+  private pictures?: Pictures;
   private battles = new Map<number, Battle>();
   private solos = new Map<string, Solo>();
   private names = new Map<string, string>();
 
-  constructor(chat: Chat, questions: Questions, clock: Clock = realClock, opts: Partial<Options> = {}) {
+  constructor(chat: Chat, questions: Questions, clock: Clock = realClock, opts: Partial<Options> = {}, pictures?: Pictures) {
+    this.pictures = pictures;
     this.chat = chat;
     this.questions = questions;
     this.clock = clock;
     this.opts = { ...DEFAULTS, ...opts };
   }
 
+  /** A question's picture, or nothing when it cannot be drawn: the question is then asked in text alone. */
+  private picture = async (q: Question) => (await this.pictures?.draw(q).catch(() => undefined)) ?? undefined;
   private name = (id: string) => this.names.get(id) ?? "someone";
   private list = (ids: string[]) => ids.map(this.name).join(", ");
 
@@ -150,12 +159,13 @@ export class Battles {
       await this.chat.send(chatId, "Could not read a question from CoinGecko, so there is no battle. Try /battle again in a moment.");
       return;
     }
+    const picture = await this.picture(question);
     if (this.battles.get(chatId) !== opening) return;
     const seconds = Math.round(this.opts.doorMs / 1000);
     const text = `Battle. Answer inside ${seconds} seconds to get in: right stays in, wrong is out. First answer counts.\n\n${ask(question)}`;
     const round: Round = { phase: "round", starter, game: null, question, messageId: 0, asked: 1, picks: {}, cancel: () => {} };
     this.battles.set(chatId, round);
-    round.messageId = await this.chat.send(chatId, text, picksRow(question, "p:1"));
+    round.messageId = await this.chat.send(chatId, text, picksRow(question, "p:1"), picture);
     round.cancel = this.clock.after(this.opts.doorMs, () => void this.close(chatId, 1));
   }
 
@@ -170,6 +180,7 @@ export class Battles {
       await this.chat.send(chatId, "Could not read a question from CoinGecko, so the battle is off. Nobody lost.");
       return;
     }
+    const picture = await this.picture(question);
     // The battle may have been stopped while the question was being read.
     if (this.battles.get(chatId) !== b) return;
     const asked = b.asked + 1;
@@ -177,7 +188,7 @@ export class Battles {
     const text = `Round ${b.game.round + 1}. ${seconds} seconds, first answer counts.\nStill in: ${this.list(b.game.alive)}\n\n${ask(question)}`;
     const round: Round = { phase: "round", starter: b.starter, game: b.game, question, messageId: 0, asked, picks: {}, cancel: () => {} };
     this.battles.set(chatId, round);
-    round.messageId = await this.chat.send(chatId, text, picksRow(question, `p:${asked}`));
+    round.messageId = await this.chat.send(chatId, text, picksRow(question, `p:${asked}`), picture);
     round.cancel = this.clock.after(this.opts.answerMs, () => void this.close(chatId, asked));
   }
 
@@ -277,7 +288,7 @@ export class Battles {
     const seconds = Math.round(this.opts.answerMs / 1000);
     const head = streak ? `${this.name(user)}, ${streak} in a row.` : `${this.name(user)}, solo run.`;
     this.solos.get(key)?.cancel();
-    const messageId = await this.chat.send(chatId, `${head} ${seconds} seconds.\n\n${ask(question)}`, picksRow(question, `s:${n}`));
+    const messageId = await this.chat.send(chatId, `${head} ${seconds} seconds.\n\n${ask(question)}`, picksRow(question, `s:${n}`), await this.picture(question));
     const cancel = this.clock.after(this.opts.answerMs, () => void this.soloTimeout(chatId, user, n));
     this.solos.set(key, { question, messageId, streak, asked: n, cancel });
   }

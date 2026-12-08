@@ -3,8 +3,13 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "sharp": "^0.35.6"
   }
 }

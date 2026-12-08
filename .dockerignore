@@ -7,3 +7,4 @@ test
 *.pid
 .DS_Store
 fly.toml
+node_modules

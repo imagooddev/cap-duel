@@ -23,7 +23,7 @@ A question is two coins, one figure, one moment:
 | Which has the higher market cap right now? | 25% |
 | Which had the higher market cap on a past day? | 25% |
 
-After each round the bot shows both figures and the answer, so every round teaches something about the two coins.
+Each question comes as a picture of the two coins' logos, A beside B, with the question under it (`src/card.ts`). After each round the bot shows both figures and the answer, so every round teaches something about the two coins.
 
 ## What keeps it fair
 
@@ -57,7 +57,7 @@ The Solana address is also what tells a coin from its copies, and what decides w
 
 ## Run it
 
-Needs Node 24 or later. There are no packages to install.
+Needs Node 24 or later and one package, `sharp`, which draws the question pictures: run `npm install` once.
 
 1. Copy `.env.example` to `.env`. Add a CoinGecko API key (Analyst plan or above) and a Telegram bot token from @BotFather.
 2. Print some questions, without Telegram:

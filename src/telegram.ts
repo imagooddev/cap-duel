@@ -1,7 +1,8 @@
 // The Telegram Bot API over fetch, by long polling. No dependencies. The rest
 // of the code talks to the `Chat` interface, so tests run against a fake one.
 // Messages go out as plain text: coin names and tickers are other people's
-// words and are never parsed as markup.
+// words and are never parsed as markup. A message may carry one picture, and
+// its text is then the picture's caption.
 
 export type Button = { text: string; data: string };
 
@@ -28,8 +29,8 @@ export type Press = {
 export type Incoming = Message | Press;
 
 export interface Chat {
-  /** Sends a message and returns its id. */
-  send(chatId: number, text: string, buttons?: Button[][]): Promise<number>;
+  /** Sends a message and returns its id. With a picture, the text goes under it. */
+  send(chatId: number, text: string, buttons?: Button[][], picture?: Uint8Array): Promise<number>;
   /** Replaces a message's text; buttons left out are removed. */
   edit(chatId: number, messageId: number, text: string, buttons?: Button[][]): Promise<void>;
   /** Answers a button press, with a short note only the presser sees. */
@@ -38,6 +39,8 @@ export interface Chat {
 
 /** Telegram's limit for one message. */
 export const MAX_TEXT = 4096;
+/** Telegram's limit for the text under a picture. */
+export const MAX_CAPTION = 1024;
 
 /** Splits long text at line ends so each part fits one message. */
 export function parts(text: string, max = MAX_TEXT): string[] {
@@ -70,6 +73,8 @@ export class Telegram implements Chat {
   private fetcher: typeof fetch;
   private offset = 0;
   private stopped = false;
+  /** Messages sent as pictures, newest last: their text is a caption, and Telegram edits a caption by another method. */
+  private pictures = new Set<string>();
 
   constructor(opts: { token?: string; fetch?: typeof fetch } = {}) {
     const token = opts.token ?? process.env.TELEGRAM_BOT_TOKEN;
@@ -103,7 +108,33 @@ export class Telegram implements Chat {
     }
   }
 
-  async send(chatId: number, text: string, buttons?: Button[][]): Promise<number> {
+  /** A call that carries a file, sent as a form. Not retried: a picture is never worth a second wait. */
+  private async upload<T>(method: string, fields: Record<string, string | undefined>, name: string, file: Uint8Array): Promise<T> {
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) if (v !== undefined) form.set(k, v);
+    form.set(name, new Blob([file as Uint8Array<ArrayBuffer>], { type: "image/jpeg" }), "card.jpg");
+    let res: Response;
+    try {
+      res = await this.fetcher(`${this.base}/${method}`, { method: "POST", body: form, signal: AbortSignal.timeout(20_000) });
+    } catch (e) {
+      throw new Error(`Telegram ${method} failed: ${e instanceof Error ? e.name : "network error"}`);
+    }
+    const json = (await res.json().catch(() => null)) as { ok: boolean; result?: T; description?: string } | null;
+    if (json?.ok) return json.result as T;
+    throw new Error(`Telegram ${method} failed: ${res.status} ${json?.description ?? ""}`.trim());
+  }
+
+  async send(chatId: number, text: string, buttons?: Button[][], picture?: Uint8Array): Promise<number> {
+    if (picture && text.length <= MAX_CAPTION) {
+      try {
+        const m = await this.upload<{ message_id: number }>("sendPhoto", { chat_id: String(chatId), caption: text, reply_markup: buttons?.length ? JSON.stringify(keyboard(buttons)) : undefined }, "photo", picture);
+        if (this.pictures.size >= 500) this.pictures.delete(this.pictures.values().next().value!);
+        this.pictures.add(`${chatId}:${m.message_id}`);
+        return m.message_id;
+      } catch {
+        // The question matters more than its picture: it goes out as text.
+      }
+    }
     const chunks = parts(text);
     let id = 0;
     for (let i = 0; i < chunks.length; i++) {
@@ -120,6 +151,7 @@ export class Telegram implements Chat {
   }
 
   async edit(chatId: number, messageId: number, text: string, buttons?: Button[][]): Promise<void> {
+    if (this.pictures.has(`${chatId}:${messageId}`)) return this.editCaption(chatId, messageId, text, buttons);
     try {
       await this.call("editMessageText", {
         chat_id: chatId,
@@ -132,6 +164,17 @@ export class Telegram implements Chat {
       // Telegram refuses an edit that changes nothing. That is not a failure.
       if (!(e instanceof Error && e.message.includes("not modified"))) throw e;
     }
+  }
+
+  /** A caption holds less than a message, so what does not fit under the picture follows as a message of its own. */
+  private async editCaption(chatId: number, messageId: number, text: string, buttons?: Button[][]): Promise<void> {
+    const [caption, ...rest] = parts(text, MAX_CAPTION);
+    try {
+      await this.call("editMessageCaption", { chat_id: chatId, message_id: messageId, caption, reply_markup: keyboard(buttons) });
+    } catch (e) {
+      if (!(e instanceof Error && e.message.includes("not modified"))) throw e;
+    }
+    if (rest.length) await this.send(chatId, rest.join("\n"));
   }
 
   async ack(pressId: string, note?: string): Promise<void> {

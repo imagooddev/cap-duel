@@ -1,7 +1,8 @@
-# Node 24 runs the TypeScript as it is, and there are no packages to install.
+# Node 24 runs the TypeScript as it is. One package, sharp, draws the question cards.
 FROM node:24-slim
 WORKDIR /app
 ENV NODE_ENV=production
-COPY package.json ./
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
 COPY src ./src
 CMD ["node", "src/bot.ts"]
