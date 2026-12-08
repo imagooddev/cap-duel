@@ -74,6 +74,8 @@ node --env-file=.env src/bot.ts
 
 Run one copy only. The bot reads Telegram by long polling, and two copies take each other's messages.
 
+**Discord, optional.** With `DISCORD_BOT_TOKEN` in `.env` the same game also runs on Discord from the same process: `/battle`, `/solo` and `/stop` are slash commands, A and B are buttons, and a locked answer is shown only to the player who pressed. Invite the bot with the `bot` and `applications.commands` scopes and the Send Messages, Embed Links and Attach Files permissions. It needs no privileged intents.
+
 **Tests:**
 
 ```bash
@@ -85,7 +87,7 @@ npm test
 - `src/game.ts` is the battle as pure state: who is in, who is out, who won. No network and no clock.
 - `src/battle.ts` runs battles and solo games in chats: who may answer, when a round closes.
 - `src/questions.ts` makes a question from CoinGecko data, and `src/supply.ts` keeps the coin list and histories fresh.
-- `src/words.ts` is everything the bot says, and `src/telegram.ts` is the Telegram API over `fetch`.
+- `src/words.ts` is everything the bot says, `src/telegram.ts` is the Telegram API over `fetch`, and `src/discord.ts` is Discord's gateway and REST API the same way.
 
 Questions, chat and time are all passed in, so the whole flow runs in the tests with no network and no waiting. Node runs the TypeScript as it is: no build step and no dependency. The hosted bot is one small machine on Fly.io (`Dockerfile`, `fly.toml`).
 
