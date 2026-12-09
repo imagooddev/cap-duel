@@ -4,6 +4,14 @@
 // words and are never parsed as markup. A message may carry one picture, and
 // its text is then the picture's caption.
 
+import { unmarked } from "./marks.ts";
+
+/** A message as Telegram takes it: plain text, and the bold pieces as entities. */
+function shaped(text: string) {
+  const { text: plain, spans } = unmarked(text);
+  return { text: plain, entities: spans.length ? spans.map((x) => ({ type: "bold", ...x })) : undefined };
+}
+
 export type Button = { text: string; data: string };
 
 export type Message = {
@@ -128,7 +136,7 @@ export class Telegram implements Chat {
   async send(chatId: number, text: string, buttons?: Button[][], picture?: Uint8Array): Promise<number> {
     if (picture && text.length <= MAX_CAPTION) {
       try {
-        const m = await this.upload<{ message_id: number }>("sendPhoto", { chat_id: String(chatId), caption: text, reply_markup: buttons?.length ? JSON.stringify(keyboard(buttons)) : undefined }, "photo", picture);
+        const m = await this.upload<{ message_id: number }>("sendPhoto", { chat_id: String(chatId), caption: shaped(text).text, caption_entities: shaped(text).entities && JSON.stringify(shaped(text).entities), reply_markup: buttons?.length ? JSON.stringify(keyboard(buttons)) : undefined }, "photo", picture);
         if (this.pictures.size >= 500) this.pictures.delete(this.pictures.values().next().value!);
         this.pictures.add(`${chatId}:${m.message_id}`);
         return m.message_id;
@@ -142,7 +150,7 @@ export class Telegram implements Chat {
       const last = i === chunks.length - 1;
       const m = await this.call<{ message_id: number }>("sendMessage", {
         chat_id: chatId,
-        text: chunks[i],
+        ...shaped(chunks[i]),
         link_preview_options: { is_disabled: true },
         reply_markup: last ? keyboard(buttons) : undefined,
       });
@@ -157,7 +165,7 @@ export class Telegram implements Chat {
       await this.call("editMessageText", {
         chat_id: chatId,
         message_id: messageId,
-        text: text.slice(0, MAX_TEXT),
+        ...shaped(text.slice(0, MAX_TEXT)),
         link_preview_options: { is_disabled: true },
         reply_markup: keyboard(buttons),
       });
@@ -171,7 +179,7 @@ export class Telegram implements Chat {
   private async editCaption(chatId: number, messageId: number, text: string, buttons?: Button[][]): Promise<void> {
     const [caption, ...rest] = parts(text, MAX_CAPTION);
     try {
-      await this.call("editMessageCaption", { chat_id: chatId, message_id: messageId, caption, reply_markup: keyboard(buttons) });
+      await this.call("editMessageCaption", { chat_id: chatId, message_id: messageId, caption: shaped(caption).text, caption_entities: shaped(caption).entities, reply_markup: keyboard(buttons) });
     } catch (e) {
       if (!(e instanceof Error && e.message.includes("not modified"))) throw e;
     }
@@ -180,7 +188,7 @@ export class Telegram implements Chat {
 
   async ack(pressId: string, note?: string): Promise<void> {
     // A press answered too late is refused by Telegram; nothing is lost by it.
-    await this.call("answerCallbackQuery", { callback_query_id: pressId, text: note }).catch(() => {});
+    await this.call("answerCallbackQuery", { callback_query_id: pressId, text: note && unmarked(note).text }).catch(() => {});
   }
 
   /** The bot's own account, to check the token before polling. */

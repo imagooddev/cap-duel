@@ -171,11 +171,11 @@ test("solo counts a streak, ends on the first miss, and ignores another player's
   await t.press(2, "s:1:a");
   assert.equal(t.acks.at(-1), "That is not your question.");
   await t.press(1, "s:1:a");
-  assert.match(t.sent[0].text, /Right\. 1 in a row\./);
+  assert.match(t.sent[0].text, /\x02Right\.\x03 1 in a row\./);
   assert.match(t.last().text, /u1, 1 in a row\./);
   await t.press(1, "s:2:b");
   await t.press(1, "s:3:b");
-  assert.match(t.last().text, /Wrong\. u1 finished on 2 in a row\./);
+  assert.match(t.last().text, /\x02Wrong\.\x03 u1 finished on 2 in a row\./);
   assert.equal(t.sent.length, 3);
 });
 
@@ -184,7 +184,7 @@ test("a solo question left unanswered ends the run when the clock runs out", asy
   await t.say(1, "/solo");
   await t.press(1, "s:1:a");
   await t.tick();
-  assert.match(t.sent[1].text, /Out of time\. u1 finished on 1 in a row\./);
+  assert.match(t.sent[1].text, /\x02Out of time\.\x03 u1 finished on 1 in a row\./);
   await t.press(1, "s:2:a");
   assert.equal(t.acks.at(-1), "That is not your question.");
   assert.equal(t.sent.length, 2);

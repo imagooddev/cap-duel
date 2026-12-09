@@ -6,6 +6,7 @@
 // The game counts chats, messages and players in numbers, and Discord's ids
 // are too long for one, so each id gets a small number of its own here.
 
+import { marked } from "./marks.ts";
 import { type Button, type Chat, type Incoming, parts } from "./telegram.ts";
 
 const API = "https://discord.com/api/v10";
@@ -61,7 +62,8 @@ const FATAL = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
  * Text as Discord shows it letter for letter. Discord reads its own markup in every message, so the
  * four stars in an address hint came out as bold, and a coin called _X_ would lean.
  */
-export const literal = (text: string) => text.replace(/[\\*_~`|]/g, "\\$&").replace(/^(\s*)([>#-])/gm, "$1\\$2");
+const escaped = (text: string) => text.replace(/[\\*_~`|]/g, "\\$&").replace(/^(\s*)([>#-])/gm, "$1\\$2");
+export const literal = (text: string) => marked(escaped(text), (s) => `**${s}**`);
 
 export class Discord implements Chat {
   private token: string;

@@ -3,6 +3,7 @@
 // to a `Questions` source, sending to a `Chat`, and time to a `Clock`, so the
 // whole flow runs in tests with no network and no waiting.
 
+import { bold } from "./marks.ts";
 import { type Game, type Pick, isOver, newGame, playRound } from "./game.ts";
 import type { Question } from "./questions.ts";
 import type { Button, Chat, Message, Press } from "./telegram.ts";
@@ -299,7 +300,7 @@ export class Battles {
     const s = this.solos.get(key);
     if (!s || s.asked !== asked) return;
     this.solos.delete(key);
-    await this.chat.edit(chatId, s.messageId, `${reveal(s.question)}\n\nOut of time. ${this.name(user)} finished on ${s.streak} in a row. /solo to go again.`);
+    await this.chat.edit(chatId, s.messageId, `${reveal(s.question)}\n\n${bold("Out of time.")} ${this.name(user)} finished on ${s.streak} in a row. /solo to go again.`);
   }
 
   private async soloAnswer(p: Press, user: string, asked: number, pick: Pick) {
@@ -311,7 +312,7 @@ export class Battles {
     const right = pick === s.question.answer;
     await this.chat.ack(p.pressId, right ? "Right" : "Wrong", true);
     const streak = right ? s.streak + 1 : s.streak;
-    const tail = right ? `Right. ${streak} in a row.` : `Wrong. ${this.name(user)} finished on ${streak} in a row. /solo to go again.`;
+    const tail = right ? `${bold("Right.")} ${streak} in a row.` : `${bold("Wrong.")} ${this.name(user)} finished on ${streak} in a row. /solo to go again.`;
     await this.chat.edit(p.chatId, s.messageId, `${reveal(s.question)}\n\n${tail}`);
     if (right) await this.soloAsk(p.chatId, user, streak, asked);
   }
