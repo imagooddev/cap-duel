@@ -125,7 +125,11 @@ test("a whole battle plays through Discord", async () => {
   await new Promise((r) => setImmediate(r));
   const edit = calls.find((c) => c.method === "PATCH")!;
   assert.match(edit.body.content, /Answer: AAA/);
-  assert.match(edit.body.content, /ANN wins\./);
+  // Players are mentioned where something happens to them, and only they may be notified.
+  assert.match(edit.body.content, /In the battle: <@1>, <@2>\n<@2> /);
+  assert.match(edit.body.content, /\*\*<@1> wins\.\*\*/);
+  assert.deepEqual(edit.body.allowed_mentions, { parse: [], users: ["1", "2"] });
+  assert.match(edit.body.content, /ANN: 1\nBOB: 0$/);
 });
 
 test("text reaches Discord letter for letter", () => {

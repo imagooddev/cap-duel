@@ -6,10 +6,18 @@
 
 import { unmarked } from "./marks.ts";
 
-/** A message as Telegram takes it: plain text, and the bold pieces as entities. */
-function shaped(text: string) {
+/**
+ * A message as Telegram takes it: plain text, with the bold pieces and the tags as entities.
+ * A name that is already an @username is left alone, since Telegram tags that by itself.
+ */
+function shaped(text: string, tags = true) {
   const { text: plain, spans } = unmarked(text);
-  return { text: plain, entities: spans.length ? spans.map((x) => ({ type: "bold", ...x })) : undefined };
+  const entities = spans.flatMap((x) => {
+    if (!x.user) return [{ type: "bold", offset: x.offset, length: x.length }];
+    if (!tags || plain[x.offset] === "@" || !Number(x.user)) return [];
+    return [{ type: "text_mention", offset: x.offset, length: x.length, user: { id: Number(x.user) } }];
+  });
+  return { text: plain, entities: entities.length ? entities : undefined };
 }
 
 export type Button = { text: string; data: string };
@@ -117,6 +125,20 @@ export class Telegram implements Chat {
     }
   }
 
+  /** A call that carries text. Telegram refuses a tag of someone it will not let a bot name, so the text then goes without tags. */
+  private async say<T>(method: string, body: Record<string, unknown>, text: string, as: "text" | "caption"): Promise<T> {
+    const put = (tags: boolean) => {
+      const t = shaped(text, tags);
+      return as === "text" ? { ...body, text: t.text, entities: t.entities } : { ...body, caption: t.text, caption_entities: t.entities };
+    };
+    try {
+      return await this.call<T>(method, put(true));
+    } catch (e) {
+      if (!(e instanceof Error && /entit|mention/i.test(e.message))) throw e;
+      return this.call<T>(method, put(false));
+    }
+  }
+
   /** A call that carries a file, sent as a form. Not retried: a picture is never worth a second wait. */
   private async upload<T>(method: string, fields: Record<string, string | undefined>, name: string, file: Uint8Array): Promise<T> {
     const form = new FormData();
@@ -148,12 +170,7 @@ export class Telegram implements Chat {
     let id = 0;
     for (let i = 0; i < chunks.length; i++) {
       const last = i === chunks.length - 1;
-      const m = await this.call<{ message_id: number }>("sendMessage", {
-        chat_id: chatId,
-        ...shaped(chunks[i]),
-        link_preview_options: { is_disabled: true },
-        reply_markup: last ? keyboard(buttons) : undefined,
-      });
+      const m = await this.say<{ message_id: number }>("sendMessage", { chat_id: chatId, link_preview_options: { is_disabled: true }, reply_markup: last ? keyboard(buttons) : undefined }, chunks[i], "text");
       id = m.message_id;
     }
     return id;
@@ -162,13 +179,7 @@ export class Telegram implements Chat {
   async edit(chatId: number, messageId: number, text: string, buttons?: Button[][]): Promise<void> {
     if (this.pictures.has(`${chatId}:${messageId}`)) return this.editCaption(chatId, messageId, text, buttons);
     try {
-      await this.call("editMessageText", {
-        chat_id: chatId,
-        message_id: messageId,
-        ...shaped(text.slice(0, MAX_TEXT)),
-        link_preview_options: { is_disabled: true },
-        reply_markup: keyboard(buttons),
-      });
+      await this.say("editMessageText", { chat_id: chatId, message_id: messageId, link_preview_options: { is_disabled: true }, reply_markup: keyboard(buttons) }, text.slice(0, MAX_TEXT), "text");
     } catch (e) {
       // Telegram refuses an edit that changes nothing. That is not a failure.
       if (!(e instanceof Error && e.message.includes("not modified"))) throw e;
@@ -179,7 +190,7 @@ export class Telegram implements Chat {
   private async editCaption(chatId: number, messageId: number, text: string, buttons?: Button[][]): Promise<void> {
     const [caption, ...rest] = parts(text, MAX_CAPTION);
     try {
-      await this.call("editMessageCaption", { chat_id: chatId, message_id: messageId, caption: shaped(caption).text, caption_entities: shaped(caption).entities, reply_markup: keyboard(buttons) });
+      await this.say("editMessageCaption", { chat_id: chatId, message_id: messageId, reply_markup: keyboard(buttons) }, caption, "caption");
     } catch (e) {
       if (!(e instanceof Error && e.message.includes("not modified"))) throw e;
     }

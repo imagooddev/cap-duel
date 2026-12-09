@@ -3,7 +3,7 @@
 // to a `Questions` source, sending to a `Chat`, and time to a `Clock`, so the
 // whole flow runs in tests with no network and no waiting.
 
-import { bold } from "./marks.ts";
+import { bold, tag } from "./marks.ts";
 import { type Game, type Pick, isOver, newGame, playRound } from "./game.ts";
 import type { Question } from "./questions.ts";
 import type { Button, Chat, Message, Press } from "./telegram.ts";
@@ -120,6 +120,9 @@ export class Battles {
   private picture = async (q: Question) => (await this.pictures?.draw(q).catch(() => undefined)) ?? undefined;
   private name = (id: string) => this.names.get(id) ?? "someone";
   private list = (ids: string[]) => ids.map(this.name).join(", ");
+  /** A player named so the chat tags them. Used where something happens to them, not in the closing table. */
+  private tag = (id: string) => tag(id, this.name(id));
+  private tags = (ids: string[]) => ids.map(this.tag).join(", ");
 
   async onMessage(m: Message): Promise<void> {
     const c = command(m.text);
@@ -186,7 +189,7 @@ export class Battles {
     if (this.battles.get(chatId) !== b) return;
     const asked = b.asked + 1;
     const seconds = Math.round(this.opts.answerMs / 1000);
-    const text = `Round ${b.game.round + 1}. ${seconds} seconds, first answer counts.\nStill in: ${this.list(b.game.alive)}\n\n${ask(question)}`;
+    const text = `Round ${b.game.round + 1}. ${seconds} seconds, first answer counts.\nStill in: ${this.tags(b.game.alive)}\n\n${ask(question)}`;
     const round: Round = { phase: "round", starter: b.starter, game: b.game, question, messageId: 0, asked, picks: {}, cancel: () => {} };
     this.battles.set(chatId, round);
     round.messageId = await this.chat.send(chatId, text, picksRow(question, `p:${asked}`), picture);
@@ -216,7 +219,7 @@ export class Battles {
       const entered = Object.keys(b.picks);
       if (entered.length < 2) {
         this.battles.delete(chatId);
-        const why = entered.length ? `Only ${this.name(entered[0])} answered, so there is no battle. /battle to try again.` : "Nobody answered, so there is no battle.";
+        const why = entered.length ? `Only ${this.tag(entered[0])} answered, so there is no battle. /battle to try again.` : "Nobody answered, so there is no battle.";
         await this.chat.edit(chatId, b.messageId, `${reveal(b.question)}\n\n${why}`);
         return;
       }
@@ -226,23 +229,23 @@ export class Battles {
     const silent = before.alive.filter((id) => !b.picks[id]);
     const wrong = out.filter((id) => b.picks[id]);
     const lines = [reveal(b.question), ""];
-    if (!b.game) lines.push(`In the battle: ${this.list(before.players)}`);
+    if (!b.game) lines.push(`In the battle: ${this.tags(before.players)}`);
     if (replay) {
       lines.push("Nobody got it, so nobody is out.");
-      if (silent.length) lines.push(`No answer: ${this.list(silent)}`);
+      if (silent.length) lines.push(`No answer: ${this.tags(silent)}`);
     } else {
       if (!out.length) lines.push("Everyone got it.");
       const deaths = [
         ...wrong.map((id, i) => ({ id, line: WRONG[(asked * 3 + i) % WRONG.length] })),
         ...silent.map((id, i) => ({ id, line: GONE[(asked + i) % GONE.length] })),
       ];
-      for (const d of deaths.slice(0, MAX_DEATH_LINES)) lines.push(d.line.replace("NAME", this.name(d.id)));
-      if (deaths.length > MAX_DEATH_LINES) lines.push(`Also out: ${this.list(deaths.slice(MAX_DEATH_LINES).map((d) => d.id))}`);
+      for (const d of deaths.slice(0, MAX_DEATH_LINES)) lines.push(d.line.replace("NAME", this.tag(d.id)));
+      if (deaths.length > MAX_DEATH_LINES) lines.push(`Also out: ${this.tags(deaths.slice(MAX_DEATH_LINES).map((d) => d.id))}`);
     }
 
     if (isOver(game)) {
       this.battles.delete(chatId);
-      lines.push("", game.winner ? `${this.name(game.winner)} wins.` : `Out of rounds. Shared win: ${this.list(game.tied ?? [])}.`, "", this.table(game));
+      lines.push("", game.winner ? bold(`${this.tag(game.winner)} wins.`) : bold(`Out of rounds. Shared win: ${this.tags(game.tied ?? [])}.`), "", this.table(game));
       await this.chat.edit(chatId, b.messageId, lines.join("\n"));
       return;
     }

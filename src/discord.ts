@@ -63,7 +63,16 @@ const FATAL = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
  * four stars in an address hint came out as bold, and a coin called _X_ would lean.
  */
 const escaped = (text: string) => text.replace(/[\\*_~`|]/g, "\\$&").replace(/^(\s*)([>#-])/gm, "$1\\$2");
-export const literal = (text: string) => marked(escaped(text), (s) => `**${s}**`);
+/** `mention` turns a tagged player into Discord's own mention, or leaves the name when it has none to give. */
+export const literal = (text: string, mention?: (user: string) => string | undefined) =>
+  marked(
+    escaped(text),
+    (s) => `**${s}**`,
+    (name, user) => mention?.(user) ?? name,
+  );
+
+/** Who a message may notify: the players it names, at most 100, and never a role or everyone. */
+const only = (content: string) => ({ parse: [], users: [...new Set([...content.matchAll(/<@(\d+)>/g)].map((m) => m[1]))].slice(0, 100) });
 
 export class Discord implements Chat {
   private token: string;
@@ -118,8 +127,15 @@ export class Discord implements Chat {
     }
   }
 
+  /** A tagged player as Discord mentions them. */
+  private mention = (user: string) => {
+    const id = this.users.id(Number(user));
+    return id ? `<@${id}>` : undefined;
+  };
+  private literal = (text: string) => literal(text, this.mention);
+
   send(chatId: number, text: string, buttons?: Button[][], picture?: Uint8Array): Promise<number> {
-    return this.post(chatId, literal(text), buttons, picture);
+    return this.post(chatId, this.literal(text), buttons, picture);
   }
 
   /** Sends text that is already literal. */
@@ -130,7 +146,7 @@ export class Discord implements Chat {
     let id = 0;
     for (let i = 0; i < chunks.length; i++) {
       const last = i === chunks.length - 1;
-      const body = { content: chunks[i], allowed_mentions: { parse: [] }, components: last ? rows(buttons) : [] };
+      const body = { content: chunks[i], allowed_mentions: only(chunks[i]), components: last ? rows(buttons) : [] };
       let m: { id: string };
       try {
         m = await this.call("POST", `/channels/${channel}/messages`, body, last ? picture : undefined);
@@ -149,8 +165,8 @@ export class Discord implements Chat {
     const channel = this.channels.id(chatId);
     const message = this.messages.id(messageId);
     if (!channel || !message) throw new Error("Discord edit: a message this bot did not send.");
-    const [content, ...rest] = parts(literal(text), MAX_CONTENT);
-    await this.call("PATCH", `/channels/${channel}/messages/${message}`, { content, allowed_mentions: { parse: [] }, components: rows(buttons) });
+    const [content, ...rest] = parts(this.literal(text), MAX_CONTENT);
+    await this.call("PATCH", `/channels/${channel}/messages/${message}`, { content, allowed_mentions: only(content), components: rows(buttons) });
     if (rest.length) await this.post(chatId, rest.join("\n"));
   }
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { bold, tag, unmarked } from "../src/marks.ts";
 import { test } from "node:test";
 import { Battles, type Clock } from "../src/battle.ts";
 import type { Question } from "../src/questions.ts";
@@ -20,15 +21,16 @@ const question = (answer: "a" | "b"): Question => ({
 });
 
 function setup(answers: Array<"a" | "b">) {
-  const sent: Array<{ id: number; text: string; buttons?: Button[][] }> = [];
+  // What the players read, and beside it the text as the game wrote it, marks and all.
+  const sent: Array<{ id: number; text: string; raw: string; buttons?: Button[][] }> = [];
   const acks: string[] = [];
   const chat: Chat = {
     send: async (_c, text, buttons) => {
-      sent.push({ id: sent.length + 1, text, buttons });
+      sent.push({ id: sent.length + 1, text: unmarked(text).text, raw: text, buttons });
       return sent.length;
     },
     edit: async (_c, id, text, buttons) => {
-      sent[id - 1] = { id, text, buttons };
+      sent[id - 1] = { id, text: unmarked(text).text, raw: text, buttons };
     },
     ack: async (_p, note) => {
       acks.push(note ?? "");
@@ -93,6 +95,9 @@ test("a battle runs from its first question to a winner", async () => {
   await t.press(2, "p:2:a");
   assert.match(t.last().text, /u2 was dumped on\./);
   assert.match(t.last().text, /u1 wins\./);
+  // The winner is tagged and bold; the closing table names players without tagging them again.
+  assert.ok(t.last().raw.includes(bold(`${tag("1", "u1")} wins.`)));
+  assert.ok(t.last().raw.endsWith("u1: 2\nu2: 1\nu3: 0"));
   assert.match(t.last().text, /u1: 2\nu2: 1\nu3: 0/);
 });
 
@@ -171,11 +176,11 @@ test("solo counts a streak, ends on the first miss, and ignores another player's
   await t.press(2, "s:1:a");
   assert.equal(t.acks.at(-1), "That is not your question.");
   await t.press(1, "s:1:a");
-  assert.match(t.sent[0].text, /\x02Right\.\x03 1 in a row\./);
+  assert.match(t.sent[0].text, /Right\. 1 in a row\./);
   assert.match(t.last().text, /u1, 1 in a row\./);
   await t.press(1, "s:2:b");
   await t.press(1, "s:3:b");
-  assert.match(t.last().text, /\x02Wrong\.\x03 u1 finished on 2 in a row\./);
+  assert.match(t.last().text, /Wrong\. u1 finished on 2 in a row\./);
   assert.equal(t.sent.length, 3);
 });
 
@@ -184,7 +189,7 @@ test("a solo question left unanswered ends the run when the clock runs out", asy
   await t.say(1, "/solo");
   await t.press(1, "s:1:a");
   await t.tick();
-  assert.match(t.sent[1].text, /\x02Out of time\.\x03 u1 finished on 1 in a row\./);
+  assert.match(t.sent[1].text, /Out of time\. u1 finished on 1 in a row\./);
   await t.press(1, "s:2:a");
   assert.equal(t.acks.at(-1), "That is not your question.");
   assert.equal(t.sent.length, 2);
