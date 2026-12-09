@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Battles, type Clock } from "../src/battle.ts";
-import { Discord, type Socket } from "../src/discord.ts";
+import { literal, Discord, type Socket } from "../src/discord.ts";
 import type { Question } from "../src/questions.ts";
 import type { Incoming } from "../src/telegram.ts";
 
@@ -126,4 +126,10 @@ test("a whole battle plays through Discord", async () => {
   const edit = calls.find((c) => c.method === "PATCH")!;
   assert.match(edit.body.content, /Answer: AAA/);
   assert.match(edit.body.content, /ANN wins\./);
+});
+
+test("text reaches Discord letter for letter", () => {
+  assert.equal(literal("A: DADDY (Daddy Tate) 4Cnk****pump"), "A: DADDY (Daddy Tate) 4Cnk\\*\\*\\*\\*pump");
+  assert.equal(literal("_X_ ~~y~~ `z` a|b"), "\\_X\\_ \\~\\~y\\~\\~ \\`z\\` a\\|b");
+  assert.equal(literal("# one\n> two\n- three\n/solo to go again."), "\\# one\n\\> two\n\\- three\n/solo to go again.");
 });

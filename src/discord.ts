@@ -57,6 +57,12 @@ const rows = (buttons?: Button[][]) =>
 /** Codes Discord closes with when trying again cannot help: a bad token, or settings the bot was not given. */
 const FATAL = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
 
+/**
+ * Text as Discord shows it letter for letter. Discord reads its own markup in every message, so the
+ * four stars in an address hint came out as bold, and a coin called _X_ would lean.
+ */
+export const literal = (text: string) => text.replace(/[\\*_~`|]/g, "\\$&").replace(/^(\s*)([>#-])/gm, "$1\\$2");
+
 export class Discord implements Chat {
   private token: string;
   private fetcher: typeof fetch;
@@ -110,7 +116,12 @@ export class Discord implements Chat {
     }
   }
 
-  async send(chatId: number, text: string, buttons?: Button[][], picture?: Uint8Array): Promise<number> {
+  send(chatId: number, text: string, buttons?: Button[][], picture?: Uint8Array): Promise<number> {
+    return this.post(chatId, literal(text), buttons, picture);
+  }
+
+  /** Sends text that is already literal. */
+  private async post(chatId: number, text: string, buttons?: Button[][], picture?: Uint8Array): Promise<number> {
     const channel = this.channels.id(chatId);
     if (!channel) throw new Error("Discord send: a chat nothing has come from.");
     const chunks = parts(text, MAX_CONTENT);
@@ -136,15 +147,15 @@ export class Discord implements Chat {
     const channel = this.channels.id(chatId);
     const message = this.messages.id(messageId);
     if (!channel || !message) throw new Error("Discord edit: a message this bot did not send.");
-    const [content, ...rest] = parts(text, MAX_CONTENT);
+    const [content, ...rest] = parts(literal(text), MAX_CONTENT);
     await this.call("PATCH", `/channels/${channel}/messages/${message}`, { content, allowed_mentions: { parse: [] }, components: rows(buttons) });
-    if (rest.length) await this.send(chatId, rest.join("\n"));
+    if (rest.length) await this.post(chatId, rest.join("\n"));
   }
 
   /** Answers a press inside Discord's three seconds: with a note only the presser sees, or with nothing. */
   async ack(pressId: string, note?: string): Promise<void> {
     const [id, token] = pressId.split("/");
-    const body = note ? { type: 4, data: { content: note, flags: PRIVATE, allowed_mentions: { parse: [] } } } : { type: 6 };
+    const body = note ? { type: 4, data: { content: literal(note), flags: PRIVATE, allowed_mentions: { parse: [] } } } : { type: 6 };
     // A press answered too late is refused by Discord; nothing is lost by it.
     await this.call("POST", `/interactions/${id}/${token}/callback`, body).catch(() => {});
   }
