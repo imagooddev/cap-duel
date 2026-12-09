@@ -81,11 +81,11 @@ test("holder questions are asked in their own words, between coins issued on Sol
   const q = questionOnChain(sol("x", 120_000, 22.44), sol("y", 9_000, 61.07), "holders");
   assert.equal(q?.answer, "a");
   assert.match(ask(q as NonNullable<typeof q>), /^Which has more holders on Solana right now\?/);
-  assert.match(reveal(q as NonNullable<typeof q>), /Holders on Solana right now:\nA: X \(x\) xAdd\*\*\*\*1111 120,000\nB: Y \(y\) yAdd\*\*\*\*1111 9,000\nAnswer: X/);
+  assert.match(reveal(q as NonNullable<typeof q>), /Holders on Solana right now\n\nA: X \(x\) · 120,000 ✅\nB: Y \(y\) · 9,000\n\nAnswer: X\n\nPowered by CoinGecko API$/);
   const t = questionOnChain(sol("x", 120_000, 22.44), sol("y", 9_000, 61.07), "top10");
   assert.equal(t?.answer, "b");
   assert.match(ask(t as NonNullable<typeof t>), /^In which coin do the 10 biggest holders own more of the supply\?/);
-  assert.match(reveal(t as NonNullable<typeof t>), /xAdd\*\*\*\*1111 22\.4%\n.*61\.1%\nAnswer: Y/);
+  assert.match(reveal(t as NonNullable<typeof t>), /· 22\.4%\n.*61\.1% ✅\n\nAnswer: Y/);
   // A coin issued on another chain has a wrapped copy on Solana, with a handful of holders.
   assert.equal(questionOnChain(sol("x", 120_000, 22), sol("y", 3, 99, 2, "ethereum"), "holders"), null);
   assert.equal(questionOnChain(sol("x", 120_000, 22), sol("y", 3, 99, 2), "holders"), null);

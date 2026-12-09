@@ -39,19 +39,16 @@ const asked = (q: Question) =>
       ? "In which coin do the 10 biggest holders own more of the supply?"
       : `Which ${q.date ? "had" : "has"} the higher ${what(q)} ${when(q)}?`;
 const told = (q: Question) =>
-  q.metric === "holders" ? "Holders on Solana right now:" : q.metric === "top10" ? "Share of the supply the 10 biggest holders own, on Solana:" : `${what(q)[0].toUpperCase()}${what(q).slice(1)} ${when(q)}:`;
+  q.metric === "holders" ? "Holders on Solana right now" : q.metric === "top10" ? "Share of the supply the 10 biggest holders own, on Solana" : `${what(q)[0].toUpperCase()}${what(q).slice(1)} ${when(q)}`;
 
 export const ask = (q: Question) => `${asked(q)}\n\nA: ${label(q.a)}\nB: ${label(q.b)}`;
 
+/** One side of the answer: the coin and its figure, with a tick on the one that was right. */
+const side = (q: Question, k: "a" | "b") => `${k.toUpperCase()}: ${q[k].symbol} (${q[k].name}) · ${shown(q, q.values[k])}${q.answer === k ? " ✅" : ""}`;
+
+/** The answer, in blocks with a line between them: what was measured, the two figures, the answer, the credit. */
 export function reveal(q: Question): string {
-  const win = q[q.answer];
-  return [
-    told(q),
-    `A: ${label(q.a)} ${shown(q, q.values.a)}`,
-    `B: ${label(q.b)} ${shown(q, q.values.b)}`,
-    `Answer: ${win.symbol}`,
-    ATTRIBUTION,
-  ].join("\n");
+  return [told(q), "", side(q, "a"), side(q, "b"), "", `Answer: ${q[q.answer].symbol}`, "", ATTRIBUTION].join("\n");
 }
 
 export const HELP = [
