@@ -7,6 +7,7 @@ import { CoinGecko } from "./coingecko.ts";
 import { Discord } from "./discord.ts";
 import { Supply } from "./supply.ts";
 import { Telegram } from "./telegram.ts";
+import { serve } from "./web.ts";
 
 const COMMANDS = [
   { command: "battle", description: "Start a battle in this chat" },
@@ -14,6 +15,9 @@ const COMMANDS = [
   { command: "stop", description: "End the battle you started" },
   { command: "help", description: "How it works" },
 ];
+
+// The page and the two short links. They share the process and nothing else.
+serve();
 
 const telegram = new Telegram({ token: process.env.GAME_BOT_TOKEN ?? process.env.TELEGRAM_BOT_TOKEN });
 const supply = new Supply(new CoinGecko());

@@ -2,10 +2,10 @@
 
 Higher or lower with Solana meme coins, played in a Discord server or a Telegram group. Everyone gets the same question, a wrong answer puts you out, and the last one in wins.
 
-Play it:
+Play it, and watch the demo: **[capduel.fly.dev](https://capduel.fly.dev)**
 
-- **Discord:** [add Cap Duel to a server](https://discord.com/oauth2/authorize?client_id=1580077050448842936&scope=bot+applications.commands&permissions=52224), then type `/battle`
-- **Telegram:** add [@capduel_bot](https://t.me/capduel_bot) to a group, then send `/battle`
+- **Discord:** [capduel.fly.dev/discord](https://capduel.fly.dev/discord) adds Cap Duel to a server, then type `/battle`
+- **Telegram:** [capduel.fly.dev/telegram](https://capduel.fly.dev/telegram) adds [@capduel_bot](https://t.me/capduel_bot) to a group, then send `/battle`
 
 It is one game in one process: the same questions, rules and words on both.
 
@@ -100,6 +100,7 @@ npm test
 - `src/questions.ts` makes a question from CoinGecko data, and `src/supply.ts` keeps the coin list and histories fresh.
 - `src/words.ts` is everything the bot says, and `src/card.ts` draws the question pictures.
 - `src/telegram.ts` is the Telegram API over `fetch`, and `src/discord.ts` is Discord's gateway and REST API the same way. Both sit behind one small `Chat` interface, so the game does not know which app it is in.
+- `src/web.ts` serves the one page and the two short links from the same process, with the demo video and pictures in `web/`.
 - `src/marks.ts` carries bold and player tags as marks in plain text. Telegram gets them as entities and Discord as its own markup, with everything else escaped, so a coin named with stars or underscores shows letter for letter.
 
 Questions, chat and time are all passed in, so the whole flow runs in the tests with no network and no waiting. Node runs the TypeScript as it is: no build step, and one dependency (`sharp`). The hosted bot is one small machine on Fly.io (`Dockerfile`, `fly.toml`).

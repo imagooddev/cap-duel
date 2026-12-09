@@ -1,5 +1,6 @@
-# The bot reads Telegram by long polling, so it serves nothing and needs no
-# volume: its history cache is read again from the API after a restart.
+# The bot reads Telegram by long polling and Discord over its gateway, and
+# needs no volume: its history cache is read again from the API after a restart.
+# The same process serves one page and two short links (src/web.ts).
 # Run one copy only: two would take each other's updates.
 # Set `app` to the name the app was created under.
 app = "capduel"
@@ -8,3 +9,11 @@ primary_region = "ams"
 [[vm]]
   size = "shared-cpu-1x"
   memory = "256mb"
+
+# The machine is never stopped for want of visitors: the bot lives in it.
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = false
+  min_machines_running = 1

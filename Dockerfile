@@ -5,4 +5,5 @@ ENV NODE_ENV=production
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY src ./src
+COPY web ./web
 CMD ["node", "src/bot.ts"]
