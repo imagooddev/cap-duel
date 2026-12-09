@@ -153,7 +153,9 @@ export class Discord implements Chat {
   }
 
   /** Answers a press inside Discord's three seconds: with a note only the presser sees, or with nothing. */
-  async ack(pressId: string, note?: string): Promise<void> {
+  async ack(pressId: string, note?: string, echo?: boolean): Promise<void> {
+    // A private note here is a message of its own, so one that repeats the answer is left out.
+    if (echo) note = undefined;
     const [id, token] = pressId.split("/");
     const body = note ? { type: 4, data: { content: literal(note), flags: PRIVATE, allowed_mentions: { parse: [] } } } : { type: 6 };
     // A press answered too late is refused by Discord; nothing is lost by it.

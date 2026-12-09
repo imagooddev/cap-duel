@@ -46,5 +46,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.on(signal, () => {
     telegram.stop();
     discord?.stop();
+    // A long poll can sit for 50 seconds and nothing is kept between runs, so the process leaves now.
+    setTimeout(() => process.exit(0), 300);
   });
 await Promise.all(running);

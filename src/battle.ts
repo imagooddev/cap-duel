@@ -309,7 +309,7 @@ export class Battles {
     this.solos.delete(key);
     s.cancel();
     const right = pick === s.question.answer;
-    await this.chat.ack(p.pressId, right ? "Right" : "Wrong");
+    await this.chat.ack(p.pressId, right ? "Right" : "Wrong", true);
     const streak = right ? s.streak + 1 : s.streak;
     const tail = right ? `Right. ${streak} in a row.` : `Wrong. ${this.name(user)} finished on ${streak} in a row. /solo to go again.`;
     await this.chat.edit(p.chatId, s.messageId, `${reveal(s.question)}\n\n${tail}`);

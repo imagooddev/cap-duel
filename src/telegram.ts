@@ -34,7 +34,8 @@ export interface Chat {
   /** Replaces a message's text; buttons left out are removed. */
   edit(chatId: number, messageId: number, text: string, buttons?: Button[][]): Promise<void>;
   /** Answers a button press, with a short note only the presser sees. */
-  ack(pressId: string, note?: string): Promise<void>;
+  /** Answers a button press. `echo` marks a note that only repeats what the message is about to say. */
+  ack(pressId: string, note?: string, echo?: boolean): Promise<void>;
 }
 
 /** Telegram's limit for one message. */
