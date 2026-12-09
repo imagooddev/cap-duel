@@ -2,7 +2,7 @@
 # volume: its history cache is read again from the API after a restart.
 # Run one copy only: two would take each other's updates.
 # Set `app` to the name the app was created under.
-app = "capduel-bot"
+app = "capduel"
 primary_region = "ams"
 
 [[vm]]
