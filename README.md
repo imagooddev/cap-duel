@@ -1,8 +1,13 @@
 # Cap Duel
 
-Higher or lower with Solana meme coins, played in a Telegram group. Everyone gets the same question, a wrong answer puts you out, and the last one in wins.
+Higher or lower with Solana meme coins, played in a Discord server or a Telegram group. Everyone gets the same question, a wrong answer puts you out, and the last one in wins.
 
-Play it: [@capduel_bot](https://t.me/capduel_bot)
+Play it:
+
+- **Discord:** [add Cap Duel to a server](https://discord.com/oauth2/authorize?client_id=1580077050448842936&scope=bot+applications.commands&permissions=52224), then type `/battle`
+- **Telegram:** add [@capduel_bot](https://t.me/capduel_bot) to a group, then send `/battle`
+
+It is one game in one process: the same questions, rules and words on both.
 
 Built from 1 December 2026 for the Long Tail hackathon (CoinGecko API x Superteam), Consumer track.
 
@@ -23,7 +28,13 @@ A question is two coins, one figure, one moment:
 | Which has the higher market cap right now? | 25% |
 | Which had the higher market cap on a past day? | 25% |
 
-Each question comes as a picture of the two coins' logos, A beside B, with the question under it (`src/card.ts`). After each round the bot shows both figures and the answer, so every round teaches something about the two coins.
+Each question comes as a picture of the two coins' logos, A beside B (`src/card.ts`). After each round the bot turns the question into the answer: both figures, a tick on the right one, and who went out.
+
+In a battle:
+
+- **Your pick is private until the round closes.** Pressing A or B tells only you what you locked, so nobody can copy an answer.
+- **Players are tagged** where something happens to them: who got in, who is still in each round, who went out and who won.
+- **A wrong answer and no answer read differently**, so the chat can tell a bad call from someone who went quiet.
 
 ## What keeps it fair
 
@@ -60,7 +71,7 @@ The Solana address is also what tells a coin from its copies, and what decides w
 Needs Node 24 or later and one package, `sharp`, which draws the question pictures: run `npm install` once.
 
 1. Copy `.env.example` to `.env`. Add a CoinGecko API key (Analyst plan or above) and a Telegram bot token from @BotFather.
-2. Print some questions, without Telegram:
+2. Print some questions, without a chat:
 
 ```bash
 node --env-file=.env src/cli.ts 6
@@ -74,7 +85,7 @@ node --env-file=.env src/bot.ts
 
 Run one copy only. The bot reads Telegram by long polling, and two copies take each other's messages.
 
-**Discord, optional.** With `DISCORD_BOT_TOKEN` in `.env` the same game also runs on Discord from the same process: `/battle`, `/solo` and `/stop` are slash commands, A and B are buttons, and a locked answer is shown only to the player who pressed. Invite the bot with the `bot` and `applications.commands` scopes and the Send Messages, Embed Links and Attach Files permissions. It needs no privileged intents.
+**Discord.** With `DISCORD_BOT_TOKEN` in `.env` the same process also runs the game on Discord: `/battle`, `/solo`, `/stop` and `/help` are slash commands, A and B are buttons, and a locked answer is shown only to the player who pressed. Invite the bot with the `bot` and `applications.commands` scopes and the View Channels, Send Messages, Embed Links and Attach Files permissions. It needs no privileged intents and reads no messages. Without the token the bot runs on Telegram alone.
 
 **Tests:**
 
@@ -87,13 +98,11 @@ npm test
 - `src/game.ts` is the battle as pure state: who is in, who is out, who won. No network and no clock.
 - `src/battle.ts` runs battles and solo games in chats: who may answer, when a round closes.
 - `src/questions.ts` makes a question from CoinGecko data, and `src/supply.ts` keeps the coin list and histories fresh.
-- `src/words.ts` is everything the bot says, `src/telegram.ts` is the Telegram API over `fetch`, and `src/discord.ts` is Discord's gateway and REST API the same way.
+- `src/words.ts` is everything the bot says, and `src/card.ts` draws the question pictures.
+- `src/telegram.ts` is the Telegram API over `fetch`, and `src/discord.ts` is Discord's gateway and REST API the same way. Both sit behind one small `Chat` interface, so the game does not know which app it is in.
+- `src/marks.ts` carries bold and player tags as marks in plain text. Telegram gets them as entities and Discord as its own markup, with everything else escaped, so a coin named with stars or underscores shows letter for letter.
 
-Questions, chat and time are all passed in, so the whole flow runs in the tests with no network and no waiting. Node runs the TypeScript as it is: no build step and no dependency. The hosted bot is one small machine on Fly.io (`Dockerfile`, `fly.toml`).
-
-## Screenshots
-
-To be added after the first group battle.
+Questions, chat and time are all passed in, so the whole flow runs in the tests with no network and no waiting. Node runs the TypeScript as it is: no build step, and one dependency (`sharp`). The hosted bot is one small machine on Fly.io (`Dockerfile`, `fly.toml`).
 
 ## Licence
 
