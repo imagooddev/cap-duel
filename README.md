@@ -50,11 +50,11 @@ Every call goes through one file, `src/coingecko.ts`, which paces, retries and c
 
 | Endpoint | What it gives the game | How often |
 |---|---|---|
-| `/coins/markets` with `category=solana-meme-coins` | The coins in play, with market cap and volume | Every 10 minutes |
+| `/coins/markets` with `category=solana-meme-coins` | The coins in play, with market cap and volume | Every 30 minutes |
 | `/coins/list` with `include_platform=true` | Each coin's Solana address and how many chains it is on | Once a day |
 | `/coins/{id}` | The chain a multi-chain coin was issued on | Once per coin |
-| `/coins/{id}/market_chart` with `days=max`, `interval=daily` | Daily market cap history, for past-day questions | Once a day per coin, kept on disk |
-| `/onchain/networks/solana/tokens/{address}/info` | Holder count and the top 10 holders' share | Every 6 hours per coin |
+| `/coins/{id}/market_chart` with `days=365` on the free Demo key (`max` on a paid one), `interval=daily` | Daily market cap history, for past-day questions | Once a day per coin, kept on disk |
+| `/onchain/networks/solana/tokens/{address}/info` | Holder count and the top 10 holders' share | Once a day per coin |
 
 The current, unfinished day is never used for a past-day question, since its value is still moving.
 
@@ -70,7 +70,7 @@ The Solana address is also what tells a coin from its copies, and what decides w
 
 Needs Node 24 or later and one package, `sharp`, which draws the question pictures: run `npm install` once.
 
-1. Copy `.env.example` to `.env`. Add a CoinGecko API key (Analyst plan or above) and a Telegram bot token from @BotFather.
+1. Copy `.env.example` to `.env`. Add a CoinGecko API key (the free Demo key is enough) and a Telegram bot token from @BotFather.
 2. Print some questions, without a chat:
 
 ```bash

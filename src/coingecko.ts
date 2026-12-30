@@ -2,7 +2,14 @@
 // Every figure the product shows comes through here, so a caller can always
 // say which endpoint a number came from (sourceOf).
 
-const BASE = "https://pro-api.coingecko.com/api/v3";
+// Two plans, told apart by which key is set. The free Demo key has its own
+// address and header, 30 calls a minute, 10,000 a month, and a year of history.
+const DEMO_KEY = process.env.COINGECKO_DEMO_API_KEY;
+export const DEMO = Boolean(DEMO_KEY);
+const BASE = DEMO ? "https://api.coingecko.com/api/v3" : "https://pro-api.coingecko.com/api/v3";
+const KEY_HEADER = DEMO ? "x-cg-demo-api-key" : "x-cg-pro-api-key";
+/** How far back daily history is asked for: all of it on a paid plan, the year the Demo plan allows. */
+export const HISTORY_DAYS: string = DEMO ? "365" : "max";
 
 export const ATTRIBUTION = "Powered by CoinGecko API";
 export const ATTRIBUTION_URL = "https://www.coingecko.com/en/api/";
@@ -39,10 +46,10 @@ export class CoinGecko {
   #fetch: typeof fetch;
 
   constructor(opts: { key?: string; perMinute?: number; fetch?: typeof fetch } = {}) {
-    const key = opts.key ?? process.env.COINGECKO_API_KEY;
-    if (!key) throw new Error("COINGECKO_API_KEY is not set. Copy .env.example to .env and add your key.");
+    const key = opts.key ?? DEMO_KEY ?? process.env.COINGECKO_API_KEY;
+    if (!key) throw new Error("No CoinGecko key is set. Copy .env.example to .env and add COINGECKO_DEMO_API_KEY or COINGECKO_API_KEY.");
     this.#key = key;
-    this.#gapMs = 60_000 / (opts.perMinute ?? 300);
+    this.#gapMs = 60_000 / (opts.perMinute ?? (DEMO ? 25 : 300));
     this.#fetch = opts.fetch ?? fetch;
   }
 
@@ -63,7 +70,7 @@ export class CoinGecko {
       this.calls++;
       try {
         const res = await this.#fetch(url, {
-          headers: { "x-cg-pro-api-key": this.#key, accept: "application/json" },
+          headers: { [KEY_HEADER]: this.#key, accept: "application/json" },
           signal: AbortSignal.timeout(30_000),
         });
         if (res.ok) return (await res.json()) as T;

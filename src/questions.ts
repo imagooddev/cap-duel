@@ -2,7 +2,7 @@
 // values are read from CoinGecko data, never made up, and a question whose
 // two values are too close to call fairly is not asked.
 
-import { CoinGecko, sourceOf } from "./coingecko.ts";
+import { CoinGecko, HISTORY_DAYS, sourceOf } from "./coingecko.ts";
 import type { Pick } from "./game.ts";
 
 export type Metric = "market_cap" | "volume" | OnChainMetric;
@@ -97,7 +97,7 @@ export function questionOnChain(a: Coin, b: Coin, metric: OnChainMetric): Questi
 }
 
 const chartPath = (id: string) => `/coins/${id}/market_chart`;
-const chartParams = { vs_currency: "usd", days: "max", interval: "daily" };
+const chartParams = { vs_currency: "usd", days: HISTORY_DAYS, interval: "daily" };
 
 /** One call per coin; the caller keeps the result, since history does not change. */
 export async function loadHistory(cg: CoinGecko, id: string): Promise<History> {

@@ -1,4 +1,4 @@
-// Where the bot's questions come from: the coin list, read again every ten
+// Where the bot's questions come from: the coin list, read again every thirty
 // minutes, and each coin's daily history, read once a day and kept on disk
 // (data/history/, not in the repo), since a closed day never changes.
 
@@ -8,10 +8,10 @@ import type { Questions } from "./battle.ts";
 import type { CoinGecko } from "./coingecko.ts";
 import { type Coin, type History, type Question, loadAddresses, loadCoins, loadHistory, loadHolders, loadHome, pair, questionNow, questionOnChain, questionOnDay, solanaHome } from "./questions.ts";
 
-const COINS_TTL_MS = 10 * 60_000;
+const COINS_TTL_MS = 30 * 60_000;
 const DAY_MS = 86_400_000;
 /** Holder figures move slowly; one read serves a coin for this long. */
-const HOLDERS_TTL_MS = 6 * 3_600_000;
+const HOLDERS_TTL_MS = 24 * 3_600_000;
 const today = () => Math.floor(Date.now() / DAY_MS);
 
 type Stored = { day: number; marketCaps: Array<[number, number]>; volumes: Array<[number, number]> };
@@ -65,7 +65,7 @@ export class Supply implements Questions {
         this.coins = coins.map((c) => ({ ...c, address: this.addresses.get(c.id)?.address, chains: this.addresses.get(c.id)?.chains, home: this.homes.get(c.id) ?? undefined }));
         this.coinsAt = Date.now();
       } catch (e) {
-        // A list ten minutes old still makes fair questions; with none at all there is nothing to ask.
+        // A list half an hour old still makes fair questions; with none at all there is nothing to ask.
         if (!this.coins.length) throw e;
       }
     }
@@ -94,7 +94,7 @@ export class Supply implements Questions {
     return history;
   }
 
-  /** A coin with its holder figures on it, read at most once every six hours. Unchanged when they cannot be read. */
+  /** A coin with its holder figures on it, read at most once a day. Unchanged when they cannot be read. */
   private async withHolders(c: Coin): Promise<Coin> {
     if (!c.address) return c;
     let held = this.holders.get(c.address);
