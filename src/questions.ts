@@ -39,17 +39,30 @@ export type Question = {
 export const CATEGORY = "solana-meme-coins";
 /** A coin smaller than this today is left out: players should have a fair chance of knowing it, and copies of a known name sit below it. */
 export const MIN_MARKET_CAP = 1_000_000;
+/** A coin that has fallen below that is still one players know when it was once worth this much. */
+export const KNOWN_PEAK = 10_000_000;
+/** For at least this many days: one day up there is a spike, or a bad reading, and nobody remembers it. */
+export const KNOWN_DAYS = 7;
+/** No coin worth less than this today is read at all. */
+export const FLOOR = 10_000;
 /** Below this the two values are too close for a fair question. */
 export const MIN_RATIO = 1.15;
 
 const MARKETS = "/coins/markets";
 const marketsParams = { vs_currency: "usd", category: CATEGORY, order: "market_cap_desc", per_page: 250, page: 1 };
 
-/** The coins in play: Solana meme coins by market cap, with both figures present. */
-export async function loadCoins(cg: CoinGecko): Promise<Coin[]> {
-  const rows = await cg.get<Array<Record<string, any>>>(MARKETS, marketsParams);
+/** Solana meme coins worth `min` or more, largest first, with both figures present. Up to four pages of 250. */
+export async function loadCoins(cg: CoinGecko, min: number = MIN_MARKET_CAP): Promise<Coin[]> {
+  const rows: Array<Record<string, any>> = [];
+  for (let page = 1; page <= 4; page++) {
+    const got = await cg.get<Array<Record<string, any>>>(MARKETS, { ...marketsParams, page });
+    rows.push(...got);
+    // The list is largest first, so a page that ends below the floor is the last one needed.
+    if (got.length < marketsParams.per_page || !(got.at(-1)?.market_cap >= min)) break;
+  }
   return rows
-    .filter((r) => r.market_cap >= MIN_MARKET_CAP && r.total_volume > 0)
+    // A ticker of nothing but spaces cannot be asked about.
+    .filter((r) => r.market_cap >= min && r.total_volume > 0 && /[\p{L}\p{N}]/u.test(String(r.symbol)))
     .map((r) => ({ id: r.id, symbol: String(r.symbol).toUpperCase(), name: r.name, image: r.image ?? null, marketCap: r.market_cap, volume: r.total_volume }));
 }
 
@@ -70,6 +83,32 @@ export async function loadHolders(cg: CoinGecko, address: string): Promise<{ hol
   const holders = Number(h?.count);
   const top10 = Number(h?.distribution_percentage?.top_10);
   return holders > 0 && top10 > 0 ? { holders, top10 } : null;
+}
+
+const holdersChartPath = (address: string) => `/onchain/networks/solana/tokens/${address}/holders_chart`;
+
+/** A coin's holder count on past days, by unix day start (ms). A paid plan's endpoint: about one point a week over two years. */
+export async function loadHoldersHistory(cg: CoinGecko, address: string): Promise<Map<number, number>> {
+  const r = await cg.get<{ data?: { attributes?: { token_holders_list?: Array<[string, number]> } } }>(holdersChartPath(address), { days: "max" });
+  const day = (ms: number) => Math.floor(ms / 86_400_000) * 86_400_000;
+  const today = day(Date.now());
+  const rows = (r.data?.attributes?.token_holders_list ?? []).map(([t, v]) => [day(Date.parse(t)), Number(v)] as [number, number]);
+  return new Map(rows.filter(([t, v]) => t < today && v > 0));
+}
+
+/**
+ * Which of two coins had more holders on a past day both have a count for.
+ * Null when either was issued on another chain, or they share no day.
+ */
+export function questionHoldersOnDay(a: Coin, ha: Map<number, number>, b: Coin, hb: Map<number, number>, rand: () => number = Math.random): Question | null {
+  if (!solanaHome(a) || !solanaHome(b)) return null;
+  const shared = [...ha.keys()].filter((d) => hb.has(d));
+  if (!shared.length) return null;
+  const d = shared[Math.floor(rand() * shared.length)];
+  return build(a, b, "holders", new Date(d).toISOString().slice(0, 10), ha.get(d) as number, hb.get(d) as number, [
+    sourceOf(holdersChartPath(a.address as string), { days: "max" }),
+    sourceOf(holdersChartPath(b.address as string), { days: "max" }),
+  ]);
 }
 
 /** The chain a coin was issued on, as CoinGecko names it ("solana", "ethereum"). One call; it does not change. */

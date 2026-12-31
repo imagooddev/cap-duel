@@ -138,19 +138,19 @@ const bankFile = (): BankFile => ({
   built: "2026-12-31",
   coins: [sol("aaa", 50_000, 30.5), sol("bbb", 4_000, 71.25), sol("ccc", 1, 100, 2, "ethereum"), sol("ddd", 900_000, 40, 2, "solana"), { ...coin("eee", 3e6, 1), address: "EeeMint", chains: 1 }, sol("fff", 70, 12)],
   caps: {
-    aaa: pack(hist([[20_000, 5e6], [20_001, 6e6], [20_003, 7e6]])),
-    bbb: pack(hist([[20_001, 1e6], [20_002, 1e6], [20_003, 2e6]])),
-    ccc: pack(hist([[20_003, 9e8]])),
-    ddd: pack(hist([[20_003, 4e7]])),
-    eee: pack(hist([[20_003, 3e5]])),
-    fff: pack(hist([])),
+    aaa: pack(hist([[20_000, 5e6], [20_001, 6e6], [20_003, 7e6]]).marketCaps),
+    bbb: pack(hist([[20_001, 1e6], [20_002, 1e6], [20_003, 2e6]]).marketCaps),
+    ccc: pack(hist([[20_003, 9e8]]).marketCaps),
+    ddd: pack(hist([[20_003, 4e7]]).marketCaps),
+    eee: pack(hist([[20_003, 3e5]]).marketCaps),
+    fff: pack(new Map()),
   },
 });
 
 test("a packed history keeps every day's figure and leaves a gap a gap", () => {
-  const p = pack(hist([[20_000, 5e6], [20_001, 6e6], [20_003, 7e6]]));
+  const p = pack(hist([[20_000, 5e6], [20_001, 6e6], [20_003, 7e6]]).marketCaps);
   assert.deepEqual(p, { from: 20_000, values: [5e6, 6e6, 0, 7e6] });
-  assert.deepEqual(pack(hist([])), { from: 0, values: [] });
+  assert.deepEqual(pack(new Map()), { from: 0, values: [] });
 });
 
 test("the bank asks holder questions as of the day it was built, between coins issued on Solana that have figures", async () => {
@@ -158,7 +158,7 @@ test("the bank asks holder questions as of the day it was built, between coins i
   const picks = [0.6, 0, 0, 0.6, 0.99, 0.99, 0.6, 0, 0.99, 0.6, 0.3, 0.3, 0.6, 0.6, 0];
   let n = 0;
   const bank = new Bank(bankFile(), () => picks[n++ % picks.length]);
-  assert.deepEqual(bank.size, { coins: 5, withHolders: 4 });
+  assert.deepEqual(bank.size, { coins: 5, withHolders: 4, withHolderDays: 0 });
   const asked = new Set<string>();
   for (let i = 0; i < 12; i++) {
     const q = await bank.next();
@@ -183,6 +183,20 @@ test("the bank's market cap questions are on a past day both coins have, never o
     assert.notEqual(q.b.id, "fff");
     if (q.a.id === "aaa" || q.b.id === "aaa") assert.notEqual(q.date, gap);
   }
+});
+
+test("with holders banked for past days, a holders question is on a day both coins have, and falls back to the build day", async () => {
+  const days = (rows: Array<[number, number]>) => pack(new Map(rows.map(([d, v]) => [d * DAY, v])));
+  const file = { ...bankFile(), holders: { aaa: days([[20_000, 10_000], [20_007, 30_000]]), bbb: days([[20_007, 2_000], [20_014, 3_000]]), ddd: days([[20_021, 5]]) } };
+  // 0.6 asks about holders on a past day; the pairs are aaa with bbb, then aaa with ddd, who share no day.
+  const picks = [0.6, 0, 0, 0.5, 0.6, 0, 0.5];
+  let n = 0;
+  const bank = new Bank(file, () => picks[n++ % picks.length]);
+  assert.equal(bank.size.withHolderDays, 3);
+  const q = await bank.next();
+  assert.deepEqual([q.a.id, q.b.id, q.metric, q.date, q.values], ["aaa", "bbb", "holders", new Date(20_007 * DAY).toISOString().slice(0, 10), { a: 30_000, b: 2_000 }]);
+  const r = await bank.next();
+  assert.deepEqual([r.a.id, r.b.id, r.metric, r.date], ["aaa", "ddd", "holders", "2026-12-31"]);
 });
 
 test("a bank with nothing to ask about says how to build one", () => {

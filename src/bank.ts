@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Questions } from "./battle.ts";
-import { type Coin, type History, type Question, pair, questionOnChain, questionOnDay, solanaHome } from "./questions.ts";
+import { type Coin, type History, type Question, pair, questionHoldersOnDay, questionOnChain, questionOnDay, solanaHome } from "./questions.ts";
 
 const DAY_MS = 86_400_000;
 export const BANK_PATH = join(import.meta.dirname, "..", "data", "bank.json");
@@ -18,34 +18,37 @@ export type BankFile = {
   /** The coins in play, with their holder figures where CoinGecko gave them. */
   coins: Coin[];
   /** By coin id: the first day held (days since 1970) and one market cap a day from it, 0 where there is none. */
-  caps: Record<string, { from: number; values: number[] }>;
+  caps: Record<string, Packed>;
+  /** By coin id, packed the same way: holders on Solana on past days, where a paid plan gave them. */
+  holders?: Record<string, Packed>;
 };
 
-/** Daily market caps packed for the file: one number a day from the first. */
-export function pack(history: History): { from: number; values: number[] } {
-  const days = [...history.marketCaps.keys()].map((ms) => Math.round(ms / DAY_MS));
+export type Packed = { from: number; values: number[] };
+
+/** A figure a day, by unix day start (ms), packed for the file: one number a day from the first. */
+export function pack(byDay: Map<number, number>): Packed {
+  const days = [...byDay.keys()].map((ms) => Math.round(ms / DAY_MS));
   if (!days.length) return { from: 0, values: [] };
   const from = Math.min(...days);
   const values = new Array<number>(Math.max(...days) - from + 1).fill(0);
-  for (const [ms, v] of history.marketCaps) values[Math.round(ms / DAY_MS) - from] = Math.round(v);
+  for (const [ms, v] of byDay) values[Math.round(ms / DAY_MS) - from] = Math.round(v);
   return { from, values };
 }
 
-const unpack = (p: { from: number; values: number[] }): History => ({
-  marketCaps: new Map(p.values.flatMap((v, i) => (v > 0 ? [[(p.from + i) * DAY_MS, v] as [number, number]] : []))),
-  volumes: new Map(),
-});
+const unpack = (p: Packed): Map<number, number> => new Map(p.values.flatMap((v, i) => (v > 0 ? [[(p.from + i) * DAY_MS, v] as [number, number]] : [])));
 
 export class Bank implements Questions {
   readonly built: string;
   private coins: Coin[];
   private native: Coin[];
   private histories: Map<string, History>;
+  private holderDays: Map<string, Map<number, number>>;
   private rand: () => number;
 
   constructor(file: BankFile, rand: () => number = Math.random) {
     this.built = file.built;
-    this.histories = new Map(Object.entries(file.caps).map(([id, p]) => [id, unpack(p)]));
+    this.histories = new Map(Object.entries(file.caps).map(([id, p]) => [id, { marketCaps: unpack(p), volumes: new Map() }]));
+    this.holderDays = new Map(Object.entries(file.holders ?? {}).map(([id, p]) => [id, unpack(p)]));
     // A coin with no history can only be asked about its holders, and one with no holder figures only about its past.
     this.coins = file.coins.filter((c) => (this.histories.get(c.id)?.marketCaps.size ?? 0) > 0);
     this.native = file.coins.filter((c) => solanaHome(c) && (c.holders ?? 0) > 0 && (c.top10 ?? 0) > 0);
@@ -63,16 +66,17 @@ export class Bank implements Questions {
     return new Bank(JSON.parse(text) as BankFile, rand);
   }
 
-  /** Coins with a market cap history, and coins with holder figures. */
-  get size(): { coins: number; withHolders: number } {
-    return { coins: this.coins.length, withHolders: this.native.length };
+  /** Coins with a market cap history, coins with holder figures, and those of them with holders on past days. */
+  get size(): { coins: number; withHolders: number; withHolderDays: number } {
+    return { coins: this.coins.length, withHolders: this.native.length, withHolderDays: this.native.filter((c) => this.holderDays.get(c.id)?.size).length };
   }
 
   /**
    * Half the questions are market cap on a past day both coins were live
-   * on. The other half are Solana on-chain, as they stood the day the bank
-   * was built: three in five on holders, two in five on the share the ten
-   * largest hold, between coins issued on Solana.
+   * on. The other half are Solana on-chain, between coins issued on Solana:
+   * three in five on holders, on a past day both have a count for or else
+   * the day the bank was built, and two in five on the share the ten largest
+   * held that day.
    */
   async next(): Promise<Question> {
     for (let tries = 0; tries < 30; tries++) {
@@ -80,7 +84,10 @@ export class Bank implements Questions {
       let q: Question | null;
       if (kind >= 0.5 && this.native.length >= 2) {
         const [a, b] = pair(this.native, this.rand);
-        q = questionOnChain(a, b, kind < 0.8 ? "holders" : "top10", this.built);
+        const [da, db] = [this.holderDays.get(a.id), this.holderDays.get(b.id)];
+        // Two holder questions in three are on a past day, where the bank has one for both coins.
+        const past = kind < 0.7 && da && db ? questionHoldersOnDay(a, da, b, db, this.rand) : null;
+        q = past ?? questionOnChain(a, b, kind < 0.8 ? "holders" : "top10", this.built);
       } else {
         const [a, b] = pair(this.coins, this.rand);
         q = questionOnDay(a, this.histories.get(a.id) as History, b, this.histories.get(b.id) as History, "market_cap", this.rand);

@@ -24,7 +24,7 @@ A question is two coins, one figure, one moment:
 | Question | Share of questions |
 |---|---|
 | Which had the higher market cap on a past day? | 50% |
-| Which had more holders on Solana on the day the bank was built? | 30% |
+| Which had more holders on Solana, on a past day or the day the bank was built? | 30% |
 | In which coin did the 10 biggest holders own more of the supply that day? | 20% |
 
 Every question names its day. The game asks from a bank of figures read once (below), so it never says "right now".
@@ -41,13 +41,13 @@ In a battle:
 
 - **Nothing is made up.** Both values and the answer were read from the CoinGecko API (`src/questions.ts`), and the question says which day they are from.
 - **No coin flips.** A question whose two values are within 15% of each other is not asked.
-- **Coins a player could know.** Only Solana meme coins worth $1M or more on the day the bank was built are in play. Copies of a famous name sit below that.
+- **Coins a player could know.** A Solana meme coin is in play when it was worth $1M or more on the day the bank was built, or is still listed and was once worth $10M for a week or more. Copies of a famous name sit below both.
 - **No wrapped copies in holder questions.** A coin issued on another chain has a wrapped copy on Solana with a handful of holders, so holder questions use only coins issued on Solana.
 - **A hint, not a lookup.** Each coin is shown with the first and last four characters of its address: enough to tell a coin from a copy, too little to paste into a search in 10 seconds.
 
 ## How CoinGecko API is used
 
-The running bot calls no API for its questions. One script, `src/bake.ts`, reads everything the game asks about into a bank, `data/bank.json`, and the bot asks from that (`src/bank.ts`). So a rate limit, an expired key or an outage cannot stop a game, and a question is as true next year as the day it was banked, because it names its day. Run the script again when the game should know newer coins and a newer holder snapshot: about two calls a coin, 196 for 93 coins.
+The running bot calls no API for its questions. One script, `src/bake.ts`, reads everything the game asks about into a bank, `data/bank.json`, and the bot asks from that (`src/bank.ts`). So a rate limit, an expired key or an outage cannot stop a game, and a question is as true next year as the day it was banked, because it names its day. Run the script again when the game should know newer coins and a newer holder snapshot: one call for every listed coin and two or three more for each one kept, 1,390 calls for 264 coins.
 
 Every call goes through one file, `src/coingecko.ts`, which paces, retries and counts them.
 
@@ -58,6 +58,7 @@ Every call goes through one file, `src/coingecko.ts`, which paces, retries and c
 | `/coins/{id}` | The chain a multi-chain coin was issued on |
 | `/coins/{id}/market_chart` with `days=365` on the free Demo key (`max` on a paid one), `interval=daily` | Daily market cap history, for past-day questions |
 | `/onchain/networks/solana/tokens/{address}/info` | Holder count and the top 10 holders' share, as of the build day |
+| `/onchain/networks/solana/tokens/{address}/holders_chart` (paid plans only) | Holder counts on past days, about one a week. Without it, holder questions are all as of the build day |
 
 The current, unfinished day is never banked for a past-day question, since its value is still moving.
 
