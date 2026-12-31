@@ -88,12 +88,13 @@ export const solanaHome = (c: Coin) => Boolean(c.address) && (c.chains === 1 || 
 /**
  * Which of two coins has more holders, or the more concentrated ones, on
  * Solana. Null when either coin was issued on another chain: a wrapped copy
- * with a handful of holders would make the question unfair.
+ * with a handful of holders would make the question unfair. `date` is the
+ * day the figures were read, when they are not today's.
  */
-export function questionOnChain(a: Coin, b: Coin, metric: OnChainMetric): Question | null {
+export function questionOnChain(a: Coin, b: Coin, metric: OnChainMetric, date: string | null = null): Question | null {
   if (!solanaHome(a) || !solanaHome(b)) return null;
   const v = (c: Coin) => (metric === "holders" ? c.holders : c.top10) ?? 0;
-  return build(a, b, metric, null, v(a), v(b), [sourceOf(infoPath(a.address as string)), sourceOf(infoPath(b.address as string))]);
+  return build(a, b, metric, date, v(a), v(b), [sourceOf(infoPath(a.address as string)), sourceOf(infoPath(b.address as string))]);
 }
 
 const chartPath = (id: string) => `/coins/${id}/market_chart`;

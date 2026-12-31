@@ -104,7 +104,7 @@ export function page(origin: string): string {
   </ol>
 
   <h2>Where the numbers come from</h2>
-  <p>Every question is two coins, one figure and one moment: market cap now or on a past day, holders on Solana, or how much of the supply the 10 biggest wallets own. Both figures are read from the CoinGecko API when the question is made, and shown after every round.</p>
+  <p>Every question is two coins, one figure and one moment: market cap on a past day, holders on Solana, or how much of the supply the 10 biggest wallets own. Both figures were read from the CoinGecko API, every question says which day they are from, and both are shown after every round.</p>
   <p>A question whose two figures are within 15% of each other is never asked, so nothing comes down to a coin flip.</p>
 
   <footer><a href="${ATTRIBUTION_URL}">${ATTRIBUTION}</a></footer>

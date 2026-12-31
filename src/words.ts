@@ -34,12 +34,20 @@ const label = (c: { symbol: string; name: string; address?: string }) => `${c.sy
 
 const asked = (q: Question) =>
   q.metric === "holders"
-    ? "Which has more holders on Solana right now?"
+    ? `Which ${q.date ? "had" : "has"} more holders on Solana ${when(q)}?`
     : q.metric === "top10"
-      ? "In which coin do the 10 biggest holders own more of the supply?"
+      ? q.date
+        ? `In which coin did the 10 biggest holders own more of the supply ${when(q)}?`
+        : "In which coin do the 10 biggest holders own more of the supply?"
       : `Which ${q.date ? "had" : "has"} the higher ${what(q)} ${when(q)}?`;
 const told = (q: Question) =>
-  q.metric === "holders" ? "Holders on Solana right now" : q.metric === "top10" ? "Share of the supply the 10 biggest holders own, on Solana" : `${what(q)[0].toUpperCase()}${what(q).slice(1)} ${when(q)}`;
+  q.metric === "holders"
+    ? `Holders on Solana ${when(q)}`
+    : q.metric === "top10"
+      ? q.date
+        ? `Share of the supply the 10 biggest holders owned on Solana, ${longDate(q.date)}`
+        : "Share of the supply the 10 biggest holders own, on Solana"
+      : `${what(q)[0].toUpperCase()}${what(q).slice(1)} ${when(q)}`;
 
 export const ask = (q: Question) => `${asked(q)}\n\nA: ${label(q.a)}\nB: ${label(q.b)}`;
 
@@ -59,5 +67,5 @@ export const HELP = [
   "/stop ends the battle you started.",
   "",
   "Questions are about market cap, holders on Solana, and how much the 10 biggest holders own.",
-  "Every question and answer is read from the CoinGecko API; the holder figures are Solana on-chain data.",
+  "Every figure was read from the CoinGecko API and is asked with its date; the holder figures are Solana on-chain data.",
 ].join("\n");

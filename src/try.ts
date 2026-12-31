@@ -1,13 +1,12 @@
-// A battle played in the terminal against live CoinGecko data, with no
+// A battle played in the terminal from the question bank, with no
 // Telegram: two made-up players answer at random so the whole flow can be
 // read before a bot token exists.
-// Run: node --env-file=.env src/try.ts
+// Run: node src/try.ts
 import { Battles, type Clock } from "./battle.ts";
-import { ATTRIBUTION, CoinGecko } from "./coingecko.ts";
-import { Supply } from "./supply.ts";
+import { Bank } from "./bank.ts";
+import { ATTRIBUTION } from "./coingecko.ts";
 import type { Button, Chat } from "./telegram.ts";
 
-const cg = new CoinGecko();
 let lastButtons: Button[][] | undefined;
 let lastId = 0;
 const chat: Chat = {
@@ -31,7 +30,7 @@ const clock: Clock = {
     };
   },
 };
-const battles = new Battles(chat, new Supply(cg), clock, { maxRounds: 8 });
+const battles = new Battles(chat, Bank.load(), clock, { maxRounds: 8 });
 const say = (userId: number, text: string) => battles.onMessage({ kind: "message", chatId: 1, userId, name: `player${userId}`, text, group: true });
 const press = (userId: number, data: string) => battles.onPress({ kind: "press", chatId: 1, userId, name: `player${userId}`, data, messageId: lastId, pressId: "" });
 
@@ -53,4 +52,4 @@ for (let guard = 0; guard < 40; guard++) {
     guard++;
   }
 }
-console.log(`\n${cg.calls} API calls. ${ATTRIBUTION}.`);
+console.log(`\n${ATTRIBUTION}.`);

@@ -1,5 +1,5 @@
 # The bot reads Telegram by long polling and Discord over its gateway, and
-# needs no volume: its history cache is read again from the API after a restart.
+# needs no volume: its questions come from a bank built into the image.
 # The same process serves one page and two short links (src/web.ts).
 # Run one copy only: two would take each other's updates.
 # Set `app` to the name the app was created under.

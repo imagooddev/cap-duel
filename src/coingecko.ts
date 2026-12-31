@@ -4,7 +4,8 @@
 
 // Two plans, told apart by which key is set. The free Demo key has its own
 // address and header, 30 calls a minute, 10,000 a month, and a year of history.
-const DEMO_KEY = process.env.COINGECKO_DEMO_API_KEY;
+// An empty value counts as not set, so one run can be pointed at the paid key: COINGECKO_DEMO_API_KEY= node ...
+const DEMO_KEY = process.env.COINGECKO_DEMO_API_KEY || undefined;
 export const DEMO = Boolean(DEMO_KEY);
 const BASE = DEMO ? "https://api.coingecko.com/api/v3" : "https://pro-api.coingecko.com/api/v3";
 const KEY_HEADER = DEMO ? "x-cg-demo-api-key" : "x-cg-pro-api-key";

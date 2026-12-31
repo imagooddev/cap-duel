@@ -160,7 +160,7 @@ export class Battles {
       question = await this.questions.next();
     } catch {
       if (this.battles.get(chatId) === opening) this.battles.delete(chatId);
-      await this.chat.send(chatId, "Could not read a question from CoinGecko, so there is no battle. Try /battle again in a moment.");
+      await this.chat.send(chatId, "Could not make a question, so there is no battle. Try /battle again in a moment.");
       return;
     }
     const picture = await this.picture(question);
@@ -181,7 +181,7 @@ export class Battles {
       question = await this.questions.next();
     } catch {
       this.battles.delete(chatId);
-      await this.chat.send(chatId, "Could not read a question from CoinGecko, so the battle is off. Nobody lost.");
+      await this.chat.send(chatId, "Could not make a question, so the battle is off. Nobody lost.");
       return;
     }
     const picture = await this.picture(question);
@@ -285,7 +285,7 @@ export class Battles {
       question = await this.questions.next();
     } catch {
       this.solos.delete(key);
-      await this.chat.send(chatId, "Could not read a question from CoinGecko. Try /solo again in a moment.");
+      await this.chat.send(chatId, "Could not make a question. Try /solo again in a moment.");
       return;
     }
     const n = asked + 1;

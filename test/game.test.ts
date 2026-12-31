@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { isOver, newGame, playRound, streak } from "../src/game.ts";
 import { CoinGecko } from "../src/coingecko.ts";
 import { type Coin, type History, MIN_RATIO, loadAddresses, loadHolders, pair, questionNow, questionOnChain, questionOnDay } from "../src/questions.ts";
-import { Supply } from "../src/supply.ts";
+import { Bank, type BankFile, pack } from "../src/bank.ts";
 import { ask, reveal } from "../src/words.ts";
 
 test("a wrong answer or no answer is out, the last one in wins", () => {
@@ -89,6 +89,13 @@ test("holder questions are asked in their own words, between coins issued on Sol
   // A coin issued on another chain has a wrapped copy on Solana, with a handful of holders.
   assert.equal(questionOnChain(sol("x", 120_000, 22), sol("y", 3, 99, 2, "ethereum"), "holders"), null);
   assert.equal(questionOnChain(sol("x", 120_000, 22), sol("y", 3, 99, 2), "holders"), null);
+  // From the bank the figures are a past day's, and the question says which.
+  const d = questionOnChain(sol("x", 120_000, 22.44), sol("y", 9_000, 61.07), "holders", "2026-12-31");
+  assert.match(ask(d as NonNullable<typeof d>), /^Which had more holders on Solana on December 31, 2026\?/);
+  assert.match(reveal(d as NonNullable<typeof d>), /^Holders on Solana on December 31, 2026\n/);
+  const e = questionOnChain(sol("x", 120_000, 22.44), sol("y", 9_000, 61.07), "top10", "2026-12-31");
+  assert.match(ask(e as NonNullable<typeof e>), /^In which coin did the 10 biggest holders own more of the supply on December 31, 2026\?/);
+  assert.match(reveal(e as NonNullable<typeof e>), /^Share of the supply the 10 biggest holders owned on Solana, December 31, 2026\n/);
   // One issued on Solana and bridged out is asked about like any other.
   assert.equal(questionOnChain(sol("x", 120_000, 22), sol("y", 900_000, 40, 5, "solana"), "holders")?.answer, "b");
   assert.equal(questionOnChain(sol("x", 120_000, 22), { ...sol("y", 0, 0), holders: undefined }, "holders"), null);
@@ -121,24 +128,64 @@ function fakeGecko(infoCalls: string[]) {
   });
 }
 
-test("the supply keeps a wrapped coin out of holder questions, lets a bridged Solana coin in, and reads each coin once", async () => {
-  const infoCalls: string[] = [];
-  const cg = fakeGecko(infoCalls);
+test("the loaders read a coin's address, chains and holder figures", async () => {
+  const cg = fakeGecko([]);
   assert.deepEqual((await loadAddresses(cg)).get("ccc"), { address: "CccMint", chains: 2 });
   assert.deepEqual(await loadHolders(cg, "BbbMint"), { holders: 4_000, top10: 71.25 });
-  infoCalls.length = 0;
+});
+
+const bankFile = (): BankFile => ({
+  built: "2026-12-31",
+  coins: [sol("aaa", 50_000, 30.5), sol("bbb", 4_000, 71.25), sol("ccc", 1, 100, 2, "ethereum"), sol("ddd", 900_000, 40, 2, "solana"), { ...coin("eee", 3e6, 1), address: "EeeMint", chains: 1 }, sol("fff", 70, 12)],
+  caps: {
+    aaa: pack(hist([[20_000, 5e6], [20_001, 6e6], [20_003, 7e6]])),
+    bbb: pack(hist([[20_001, 1e6], [20_002, 1e6], [20_003, 2e6]])),
+    ccc: pack(hist([[20_003, 9e8]])),
+    ddd: pack(hist([[20_003, 4e7]])),
+    eee: pack(hist([[20_003, 3e5]])),
+    fff: pack(hist([])),
+  },
+});
+
+test("a packed history keeps every day's figure and leaves a gap a gap", () => {
+  const p = pack(hist([[20_000, 5e6], [20_001, 6e6], [20_003, 7e6]]));
+  assert.deepEqual(p, { from: 20_000, values: [5e6, 6e6, 0, 7e6] });
+  assert.deepEqual(pack(hist([])), { from: 0, values: [] });
+});
+
+test("the bank asks holder questions as of the day it was built, between coins issued on Solana that have figures", async () => {
   // 0.6 picks a holders question every time; the pair moves so every coin that may be asked about is.
-  const picks = [0.6, 0, 0, 0.6, 0.99, 0.99, 0.6, 0, 0.99, 0.6, 0, 0];
+  const picks = [0.6, 0, 0, 0.6, 0.99, 0.99, 0.6, 0, 0.99, 0.6, 0.3, 0.3, 0.6, 0.6, 0];
   let n = 0;
-  const supply = new Supply(cg, { dir: `${process.env.TMPDIR ?? "/tmp"}/capduel-test-history`, rand: () => picks[n++ % picks.length] });
-  assert.equal(await supply.warm(), 4);
+  const bank = new Bank(bankFile(), () => picks[n++ % picks.length]);
+  assert.deepEqual(bank.size, { coins: 5, withHolders: 4 });
   const asked = new Set<string>();
-  for (let i = 0; i < 4; i++) {
-    const q = await supply.next();
+  for (let i = 0; i < 12; i++) {
+    const q = await bank.next();
     assert.equal(q.metric, "holders");
+    assert.equal(q.date, "2026-12-31");
     asked.add(q.a.id).add(q.b.id);
   }
-  assert.deepEqual([...asked].sort(), ["aaa", "bbb", "ddd"]);
-  assert.deepEqual([...new Set(infoCalls)].sort(), ["AaaMint", "BbbMint", "DddMint"]);
-  assert.equal(infoCalls.length, 3);
+  // ccc is a wrapped copy and eee has no figures; fff has figures and no history, and is still asked about.
+  assert.deepEqual([...asked].sort(), ["aaa", "bbb", "ddd", "fff"]);
+});
+
+test("the bank's market cap questions are on a past day both coins have, never on a gap", async () => {
+  let seed = 7;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 0.4999;
+  const bank = new Bank(bankFile(), rand);
+  const gap = new Date(20_002 * DAY).toISOString().slice(0, 10);
+  for (let i = 0; i < 200; i++) {
+    const q = await bank.next();
+    assert.equal(q.metric, "market_cap");
+    assert.ok(q.date && q.date < "2026-12-31");
+    assert.notEqual(q.a.id, "fff");
+    assert.notEqual(q.b.id, "fff");
+    if (q.a.id === "aaa" || q.b.id === "aaa") assert.notEqual(q.date, gap);
+  }
+});
+
+test("a bank with nothing to ask about says how to build one", () => {
+  assert.throws(() => new Bank({ built: "2026-12-31", coins: [], caps: {} }), /src\/bake\.ts/);
+  assert.throws(() => Bank.load("/nonexistent/bank.json"), /No question bank/);
 });

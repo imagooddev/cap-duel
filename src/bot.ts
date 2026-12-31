@@ -1,11 +1,10 @@
 // The bot. Run: node --env-file=.env src/bot.ts
-// Needs COINGECKO_API_KEY and a Telegram bot token in .env: GAME_BOT_TOKEN, or TELEGRAM_BOT_TOKEN if that is not set.
+// Needs the question bank (data/bank.json, built by src/bake.ts) and a Telegram bot token in .env: GAME_BOT_TOKEN, or TELEGRAM_BOT_TOKEN if that is not set.
 // With DISCORD_BOT_TOKEN set as well, the same game runs on Discord beside it.
 import { Battles } from "./battle.ts";
 import { Cards } from "./card.ts";
-import { CoinGecko } from "./coingecko.ts";
 import { Discord } from "./discord.ts";
-import { Supply } from "./supply.ts";
+import { Bank } from "./bank.ts";
 import { Telegram } from "./telegram.ts";
 import { serve } from "./web.ts";
 
@@ -20,15 +19,15 @@ const COMMANDS = [
 serve();
 
 const telegram = new Telegram({ token: process.env.GAME_BOT_TOKEN ?? process.env.TELEGRAM_BOT_TOKEN });
-const supply = new Supply(new CoinGecko());
+// Read once at the start: the bot asks CoinGecko nothing while it runs.
+const supply = Bank.load();
 const cards = new Cards();
 // Each chat app has its own battles: their chats and players are counted apart, and share only the questions.
 const battles = new Battles(telegram, supply, undefined, {}, cards);
 
 const me = await telegram.me();
-const coins = await supply.warm();
 await telegram.setCommands(COMMANDS);
-console.log(`@${me.username} is up with ${coins} coins in play`);
+console.log(`@${me.username} is up with ${supply.size.coins} coins in the bank built ${supply.built}`);
 
 const running: Array<Promise<void>> = [telegram.poll((u) => (u.kind === "message" ? battles.onMessage(u) : battles.onPress(u)))];
 let discord: Discord | null = null;
